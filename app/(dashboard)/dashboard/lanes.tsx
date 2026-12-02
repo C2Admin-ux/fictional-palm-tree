@@ -33,7 +33,8 @@ import { TASK_CREATED_EVENT } from '@/lib/tasks/create'
 import {
   type TaskStore, toggleDoneOptimistic, snoozeTaskOptimistic, patchTaskOptimistic,
 } from '@/lib/tasks/mutations'
-import { CompleteCircle } from '@/components/tasks/row-cells'
+import { CompleteCircle, StatusPill, FollowUpChip } from '@/components/tasks/row-cells'
+import { InlineSelect, PRIORITY_OPTIONS } from '@/components/ui/inline-edit'
 import { SnoozeMenu } from '@/components/tasks/snooze-menu'
 import { DueMenu } from '@/components/tasks/due-menu'
 import { CollapseOnComplete, useExitingRows, type ExitPhase } from '@/components/tasks/complete-collapse'
@@ -178,6 +179,12 @@ export function DashboardLanes({
     void patchTaskOptimistic(supabase, store, task, { due_date: date })
   }, [supabase, store])
 
+  // Inline status / priority / follow-up edits — the same optimistic
+  // patch the tasks page rows use, so the guide re-ranks immediately.
+  const patchTask = useCallback((task: DashboardTask, fields: Partial<Task>) => {
+    void patchTaskOptimistic(supabase, store, task, fields)
+  }, [supabase, store])
+
   const snoozeTask = useCallback((task: DashboardTask, date: string) => {
     snoozeTaskOptimistic(supabase, store, task, date)
     setSnoozedIds(prev => new Set(prev).add(task.id))
@@ -237,7 +244,7 @@ export function DashboardLanes({
           <p className="px-4 py-5 text-sm text-slate-400">Nothing needs you today — enjoy the quiet ✓</p>
         ) : shown.map(s => s.kind === 'task'
           ? <TodayTaskRow key={s.id} signal={s} today={today}
-              exitPhase={phaseOf(s.id)} onComplete={completeTask} onSnooze={snoozeTask} onDue={setDue} />
+              exitPhase={phaseOf(s.id)} onComplete={completeTask} onSnooze={snoozeTask} onDue={setDue} onPatch={patchTask} />
           : <TodayLinkRow key={s.id} signal={s} />)}
         {moreTasks > 0 && (
           <Link href="/tasks" className="block px-4 py-2 text-xs text-blue-600 hover:underline">
@@ -259,7 +266,7 @@ export function DashboardLanes({
 
       {/* ── 3 · THIS WEEK ─────────────────────────────────── */}
       <WeekLane groups={weekGroups} waitingBids={waitingBids} seasons={seasons}
-        onComplete={completeTask} onSnooze={snoozeTask} onDue={setDue} />
+        onComplete={completeTask} onSnooze={snoozeTask} onDue={setDue} onPatch={patchTask} />
 
       {/* ── 4 · PORTFOLIO PULSE ───────────────────────────── */}
       {pulse}
@@ -269,13 +276,14 @@ export function DashboardLanes({
 
 // One interactive task row: complete circle + title + property chip +
 // due accent + snooze — the tasks page affordances, dashboard-compact.
-function TodayTaskRow({ signal, today, exitPhase, onComplete, onSnooze, onDue }: {
+function TodayTaskRow({ signal, today, exitPhase, onComplete, onSnooze, onDue, onPatch }: {
   signal: TaskSignal
   today: string
   exitPhase: ExitPhase | null
   onComplete: (task: DashboardTask) => void
   onSnooze: (task: DashboardTask, date: string) => void
   onDue: (task: DashboardTask, date: string | null) => void
+  onPatch: (task: DashboardTask, fields: Partial<Task>) => void
 }) {
   const t = signal.task
   const overdue = isOverdueSignal(signal, today)
@@ -285,14 +293,14 @@ function TodayTaskRow({ signal, today, exitPhase, onComplete, onSnooze, onDue }:
     <CollapseOnComplete phase={exitPhase}>
       <SignalRow className={cn('group hover:bg-slate-50 transition-colors',
         overdue && 'border-l-2 border-l-red-400')}>
-        <span className="w-1.5 h-1.5 rounded-full flex-shrink-0"
-          style={{ background: PRIORITY_DOT[t.priority] ?? '#94a3b8' }} />
+        <PriorityDot task={t} onPatch={onPatch} />
         <CompleteCircle isDone={t.status === 'done' || leaving} onToggle={() => onComplete(t)} />
         <span className={cn('flex-1 min-w-0 truncate text-sm text-slate-800',
           (t.status === 'done' || leaving) && 'line-through text-slate-400')}>
           {t.title}
         </span>
         {t.properties?.name && <PropertyChip name={t.properties.name} />}
+        <RowStatus task={t} onComplete={onComplete} onPatch={onPatch} />
         <span className={cn('text-xs flex-shrink-0 whitespace-nowrap',
           overdue ? 'text-red-600 font-semibold' : 'text-amber-600 font-medium')}>
           {overdue ? `${overdueDays}d overdue` : 'today'}
@@ -309,6 +317,42 @@ function TodayTaskRow({ signal, today, exitPhase, onComplete, onSnooze, onDue }:
           buttonClassName="md:opacity-0 md:group-hover:opacity-100" />
       </SignalRow>
     </CollapseOnComplete>
+  )
+}
+
+// Priority dot — click to change priority without leaving the guide.
+function PriorityDot({ task, onPatch }: {
+  task: DashboardTask
+  onPatch: (task: DashboardTask, fields: Partial<Task>) => void
+}) {
+  return (
+    <InlineSelect
+      value={task.priority}
+      options={PRIORITY_OPTIONS}
+      onSave={v => onPatch(task, { priority: v as Task['priority'] })}
+      trigger={
+        <span className="block w-1.5 h-1.5 rounded-full flex-shrink-0" title="Change priority"
+          style={{ background: PRIORITY_DOT[task.priority] ?? '#94a3b8' }} />
+      }
+    />
+  )
+}
+
+// Status pill (+ follow-up date once a task is Waiting) — the tasks
+// page's inline controls, so re-statusing never needs a page jump.
+// Hidden below sm to keep the title readable on a phone.
+function RowStatus({ task, onComplete, onPatch }: {
+  task: DashboardTask
+  onComplete: (task: DashboardTask) => void
+  onPatch: (task: DashboardTask, fields: Partial<Task>) => void
+}) {
+  return (
+    <span className="hidden sm:flex items-center gap-1.5 flex-shrink-0">
+      {task.status === 'waiting' && (
+        <FollowUpChip followUpOn={task.follow_up_on} onSave={v => onPatch(task, { follow_up_on: v })} />
+      )}
+      <StatusPill task={task} onDone={() => onComplete(task)} onPatch={fields => onPatch(task, fields)} />
+    </span>
   )
 }
 
@@ -402,13 +446,14 @@ function DaysBadge({ date, today }: { date: string; today: string }) {
 
 // ── 3 · THIS WEEK ────────────────────────────────────────────
 
-function WeekLane({ groups, waitingBids, seasons, onComplete, onSnooze, onDue }: {
+function WeekLane({ groups, waitingBids, seasons, onComplete, onSnooze, onDue, onPatch }: {
   groups: WeekdayGroup[]
   waitingBids: WaitingBidsSignal[]
   seasons: SeasonalWindowLine[]
   onComplete: (task: DashboardTask) => void
   onSnooze: (task: DashboardTask, date: string) => void
   onDue: (task: DashboardTask, date: string | null) => void
+  onPatch: (task: DashboardTask, fields: Partial<Task>) => void
 }) {
   const taskCount = groups.reduce((s, g) => s + g.tasks.length, 0)
   const empty = taskCount === 0 && waitingBids.length === 0 && seasons.length === 0
@@ -434,11 +479,11 @@ function WeekLane({ groups, waitingBids, seasons, onComplete, onSnooze, onDue }:
               list in the app you couldn't act on at all. */}
           {g.tasks.map(t => (
             <SignalRow key={t.id} className="group hover:bg-slate-50 transition-colors">
-              <span className="w-1.5 h-1.5 rounded-full flex-shrink-0"
-                style={{ background: PRIORITY_DOT[t.priority] ?? '#94a3b8' }} />
+              <PriorityDot task={t} onPatch={onPatch} />
               <CompleteCircle isDone={t.status === 'done'} onToggle={() => onComplete(t)} />
               <span className="flex-1 min-w-0 truncate text-sm text-slate-700">{t.title}</span>
               {t.properties?.name && <PropertyChip name={t.properties.name} />}
+              <RowStatus task={t} onComplete={onComplete} onPatch={onPatch} />
               <DueMenu value={t.due_date} onSelect={date => onDue(t, date)}
                 trigger={
                   <span className="p-1 rounded text-slate-300 hover:text-blue-500 transition-all inline-flex md:opacity-0 md:group-hover:opacity-100"

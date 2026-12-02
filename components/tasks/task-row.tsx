@@ -9,11 +9,11 @@ import {
 } from 'lucide-react'
 import { SnoozeMenu } from '@/components/tasks/snooze-menu'
 import { SwipeRow } from '@/components/tasks/swipe-row'
-import { PriorityPip, CompleteCircle, TaskBadges, DueDateCell, DeleteX } from '@/components/tasks/row-cells'
+import { PriorityPip, CompleteCircle, TaskBadges, DueDateCell, DeleteX, StatusPill, FollowUpChip } from '@/components/tasks/row-cells'
 import { SubtaskChip, SubtaskList } from '@/components/tasks/subtask-list'
 import { ContactActionMenu } from '@/components/tasks/contact-popover'
 import { type ExitPhase, CollapseOnComplete } from '@/components/tasks/complete-collapse'
-import { InlineText, InlineSelect, STATUS_OPTIONS } from '@/components/ui/inline-edit'
+import { InlineText } from '@/components/ui/inline-edit'
 
 export type TaskWithRelations = Task & {
   properties?: { name: string } | null
@@ -204,6 +204,9 @@ export const TaskRow = memo(function TaskRow({
           <span className="flex-shrink-0 text-xs text-amber-600 whitespace-nowrap">⛓ blocked</span>
         )}
         {meta && <span className="min-w-0 truncate">{meta}</span>}
+        {task.status === 'waiting' && (
+          <FollowUpChip followUpOn={task.follow_up_on} onSave={v => patch({ follow_up_on: v })} />
+        )}
       </div>
 
       {/* Rock toggle — 'rock' tag on/off */}
@@ -220,14 +223,7 @@ export const TaskRow = memo(function TaskRow({
       {/* Status — inline dropdown. Completing routes through onDone so
           it picks up the undo toast + recurrence handling. */}
       <div className="w-28 hidden md:flex justify-center">
-        <InlineSelect
-          value={task.status}
-          options={STATUS_OPTIONS}
-          onSave={v => {
-            if (v === 'done') onDone(task)
-            else patch({ status: v as Task['status'], completed_at: null })
-          }}
-        />
+        <StatusPill task={task} onDone={() => onDone(task)} onPatch={patch} />
       </div>
 
       {/* People avatars — tap for call/text/email actions */}

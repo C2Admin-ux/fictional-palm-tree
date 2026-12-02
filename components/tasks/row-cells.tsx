@@ -7,7 +7,7 @@
 import type { Task } from '@/lib/supabase/types'
 import { cn, formatDateShort, isOverdue, isSoon, PRIORITY_DOT, RECUR_LABELS } from '@/lib/utils'
 import { CALL_AUTO_SOURCE, AUTO_MANAGED_SOURCES } from '@/lib/tasks/vocab'
-import { InlineSelect, PRIORITY_OPTIONS } from '@/components/ui/inline-edit'
+import { InlineSelect, PRIORITY_OPTIONS, STATUS_OPTIONS } from '@/components/ui/inline-edit'
 import { DueMenu } from '@/components/tasks/due-menu'
 import { CHECK_MS } from '@/components/tasks/complete-collapse'
 import { RefreshCw, Clock, AlertTriangle, Phone, X } from 'lucide-react'
@@ -30,6 +30,53 @@ export function PriorityPip({ priority, isDone, onSave }: {
           style={{ background: isDone ? '#e2e8f0' : PRIORITY_DOT[priority] }} />
       }
     />
+  )
+}
+
+// Status pill — click to change status in place. Completing routes
+// through onDone so it picks up the undo toast + recurrence handling;
+// leaving 'waiting' clears the follow-up date (same rule as the modal).
+export function StatusPill({ task, onDone, onPatch }: {
+  task: Pick<Task, 'status' | 'follow_up_on'>
+  onDone: () => void
+  onPatch: (fields: Partial<Task>) => void
+}) {
+  return (
+    <InlineSelect
+      value={task.status}
+      options={STATUS_OPTIONS}
+      onSave={v => {
+        if (v === 'done') onDone()
+        else onPatch({
+          status: v as Task['status'], completed_at: null,
+          ...(v !== 'waiting' && task.follow_up_on != null ? { follow_up_on: null } : {}),
+        })
+      }}
+    />
+  )
+}
+
+// Follow-up chip for waiting tasks — sets the chase date in place (the
+// date that parks the task and later surfaces it under Follow up), so
+// "Waiting + follow up Friday" never needs the edit modal.
+export function FollowUpChip({ followUpOn, onSave }: {
+  followUpOn: string | null
+  onSave: (v: string | null) => void
+}) {
+  return (
+    <span className="flex-shrink-0">
+      <DueMenu
+        label="Follow up"
+        value={followUpOn}
+        onSelect={onSave}
+        trigger={
+          <span className={cn('text-xs whitespace-nowrap rounded px-1 hover:bg-purple-50 transition-colors',
+            followUpOn ? 'text-purple-600' : 'text-purple-400 italic')}>
+            {followUpOn ? `follow up ${formatDateShort(followUpOn)}` : 'set follow-up'}
+          </span>
+        }
+      />
+    </span>
   )
 }
 

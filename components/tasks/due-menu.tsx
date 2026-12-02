@@ -19,6 +19,7 @@ import { CalendarDays, ChevronsRight, X } from 'lucide-react'
 
 export function DueMenu({
   value, onSelect, trigger, align = 'right', open: controlledOpen, onOpenChange,
+  label = 'Due',
 }: {
   value: string | null
   onSelect: (date: string | null) => void
@@ -29,6 +30,9 @@ export function DueMenu({
   align?: 'left' | 'right'
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  // Menu heading + tooltip noun. 'Due' everywhere except the waiting
+  // follow-up chip, which reuses this menu to set follow_up_on.
+  label?: string
 }) {
   const [internalOpen, setInternalOpen] = useState(false)
   const open = controlledOpen ?? internalOpen
@@ -59,7 +63,7 @@ export function DueMenu({
         type="button"
         data-due-trigger
         onClick={() => setOpen(!open)}
-        title="Set due date"
+        title={`Set ${label.toLowerCase()} date`}
         className="cursor-pointer">
         {trigger}
       </button>
@@ -70,7 +74,7 @@ export function DueMenu({
         align={align}
         onRequestClose={() => { setOpen(false); setPicking(false) }}>
         <div className="px-3 py-1.5 text-xs font-semibold text-slate-400 uppercase tracking-wide">
-          Due
+          {label}
         </div>
         {DUE_PRESETS.map(preset => {
           const date = preset.compute(today)
@@ -115,7 +119,7 @@ export function DueMenu({
             onClick={() => choose(null)}
             className="w-full flex items-center gap-2 px-3 py-1.5 text-sm text-slate-500 hover:bg-slate-50 transition-colors text-left">
             <X size={12} className="text-slate-300 flex-shrink-0" />
-            Clear due date
+            Clear {label.toLowerCase()} date
           </button>
         )}
         {picking && (
