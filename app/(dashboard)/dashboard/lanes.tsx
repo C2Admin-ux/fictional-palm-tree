@@ -18,12 +18,12 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import type { Task } from '@/lib/supabase/types'
 import {
-  buildTodaySignals, buildTriageSignals, buildDraftCallSignals, buildStaleFlagSignals,
+  buildTodaySignals, buildStaleFlagSignals,
   capToday, capSignals, selectTodayTasks, selectWeekTasks, selectWaitingBids,
   seasonalWindows, assembleDecisions, isOverdueSignal, signalAgeDays, daysBetween,
   DECISIONS_CAP,
   type DashboardTask, type TaskSignal, type TodayLinkSignal,
-  type TriageSourceRow, type DraftCallSourceRow, type StaleFlagSourceRow,
+  type StaleFlagSourceRow,
   type CapexSignalRow, type DecisionContractRow, type DecisionPolicyRow,
   type SeasonSettingRow, type DecisionSignal, type WeekdayGroup,
   type WaitingBidsSignal, type SeasonalWindowLine,
@@ -41,7 +41,7 @@ import {
   cn, todayISO, formatDate, formatDateShort, propertyColor, propertyAbbr, PRIORITY_DOT,
 } from '@/lib/utils'
 import {
-  ClipboardCheck, Phone, Flag, ChevronRight, Sun, Moon,
+  Flag, ChevronRight, Sun, Moon,
   Scale, FileSignature, Shield, HardHat, CalendarRange, CalendarClock,
   CalendarDays,
 } from 'lucide-react'
@@ -87,19 +87,15 @@ function SignalRow({ href, className, children }: {
 }
 
 const LINK_ICONS = {
-  inspection_triage: ClipboardCheck,
-  draft_call: Phone,
   stale_flags: Flag,
 } as const
 
 const LINK_ICON_TONES = {
-  inspection_triage: 'text-emerald-500',
-  draft_call: 'text-violet-500',
   stale_flags: 'text-red-500',
 } as const
 
 export function DashboardLanes({
-  initialTasks, triageRows, callRows, flagRows,
+  initialTasks, flagRows,
   capexSignals, contracts, policies, seasonSettings, activePropertyIds,
   userId, serverToday, propertyNames, pulse,
 }: {
@@ -107,8 +103,6 @@ export function DashboardLanes({
   // sweep its children exactly like the tasks page does).
   initialTasks: DashboardTask[]
   // Raw signal source rows (null = that query failed; section omitted).
-  triageRows: TriageSourceRow[] | null
-  callRows: DraftCallSourceRow[] | null
   flagRows: StaleFlagSourceRow[] | null
   capexSignals: CapexSignalRow[] | null
   contracts: DecisionContractRow[] | null
@@ -192,10 +186,8 @@ export function DashboardLanes({
   // ── Lane assembly — all client-side, all against local `today` ──
   const signals = useMemo(() => buildTodaySignals({
     tasks: selectTodayTasks(renderTasks, userId, today),
-    triage: buildTriageSignals(triageRows, today),
-    draftCalls: buildDraftCallSignals(callRows, today),
     staleFlags: buildStaleFlagSignals(flagRows, today),
-  }, today), [renderTasks, userId, today, triageRows, callRows, flagRows])
+  }, today), [renderTasks, userId, today, flagRows])
 
   const { shown, moreTasks } = capToday(signals)
   const overdueCount = signals.filter(s => isOverdueSignal(s, today)).length
@@ -323,11 +315,8 @@ function TodayTaskRow({ signal, today, exitPhase, onComplete, onSnooze, onDue }:
 // Non-task signals deep-link to where the work happens.
 function TodayLinkRow({ signal }: { signal: TodayLinkSignal }) {
   const Icon = LINK_ICONS[signal.kind]
-  const propertyName = signal.kind === 'draft_call' ? null : signal.propertyName
-  const ageLabel =
-    signal.kind === 'inspection_triage' ? (signal.ageDays === 0 ? 'today' : `${signal.ageDays}d ago`)
-    : signal.kind === 'draft_call' ? `${signal.ageDays}d old`
-    : `oldest ${signal.oldestDays}d`
+  const propertyName = signal.propertyName
+  const ageLabel = `oldest ${signal.oldestDays}d`
   return (
     <SignalRow href={signal.href}>
       <Icon size={14} className={cn('flex-shrink-0', LINK_ICON_TONES[signal.kind])} />

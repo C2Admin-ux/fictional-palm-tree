@@ -30,19 +30,11 @@ export { daysBetween } from '@/lib/utils'
 // ── TODAY — ranked actionable list ───────────────────────────
 
 export type TaskSignal = { kind: 'task'; id: string; task: DashboardTask }
-export type TriageSignal = {
-  kind: 'inspection_triage'; id: string; href: string
-  title: string; propertyName: string | null; untriaged: number; ageDays: number
-}
-export type DraftCallSignal = {
-  kind: 'draft_call'; id: string; href: string
-  title: string; proposedItems: number; ageDays: number
-}
 export type StaleFlagSignal = {
   kind: 'stale_flags'; id: string; href: string
   title: string; propertyName: string | null; count: number; oldestDays: number
 }
-export type TodayLinkSignal = TriageSignal | DraftCallSignal | StaleFlagSignal
+export type TodayLinkSignal = StaleFlagSignal
 export type TodaySignal = TaskSignal | TodayLinkSignal
 
 export const TODAY_CAP = 10
@@ -54,51 +46,6 @@ export const TODAY_TASK_FLOOR = 4
 // The server page passes its query rows through untransformed; the
 // client lane builds the signals against ITS local `today`, so ages and
 // day counts can never drift from the server's clock/timezone.
-
-export type TriageSourceRow = {
-  id: string; inspection_date: string
-  properties: { name: string } | null
-  inspection_items: { disposition: string }[]
-}
-
-export function buildTriageSignals(
-  rows: TriageSourceRow[] | null, today: string
-): TriageSignal[] | null {
-  if (rows == null) return null
-  return rows
-    .filter(i => i.inspection_items.length > 0)
-    .map(i => {
-      const n = i.inspection_items.length
-      return {
-        kind: 'inspection_triage' as const, id: `triage:${i.id}`, href: `/inspections/${i.id}`,
-        title: `Triage inspection — ${n} untriaged finding${n === 1 ? '' : 's'}`,
-        propertyName: i.properties?.name ?? null,
-        untriaged: n,
-        ageDays: Math.max(0, daysBetween(i.inspection_date, today)),
-      }
-    })
-}
-
-export type DraftCallSourceRow = {
-  id: string; title: string; created_at: string
-  pmcs: { name: string } | null
-  call_items: { kind: string }[]
-}
-
-export function buildDraftCallSignals(
-  rows: DraftCallSourceRow[] | null, today: string
-): DraftCallSignal[] | null {
-  if (rows == null) return null
-  return rows.map(c => {
-    const n = c.call_items.filter(i => i.kind === 'action').length
-    return {
-      kind: 'draft_call' as const, id: `call:${c.id}`, href: `/calls/${c.id}`,
-      title: `Review call: ${c.title || c.pmcs?.name || 'Untitled call'} · ${n} proposed item${n === 1 ? '' : 's'}`,
-      proposedItems: n,
-      ageDays: Math.max(0, daysBetween(c.created_at.slice(0, 10), today)),
-    }
-  })
-}
 
 export type StaleFlagSourceRow = {
   id: string; inspection_id: string; disposition_at: string | null
@@ -151,17 +98,14 @@ export function isOverdueSignal(s: TodaySignal, today: string): boolean {
 }
 
 // Urgency rank shared by the mixed Today list. Tasks use their own
-// priority; non-task signals slot in beside it: an untriaged walk or a
-// flag going stale reads as 'high' (a person/report is waiting), a
-// draft call to review as 'medium'.
+// priority; the one non-task signal slots in beside it: a flag going
+// stale reads as 'high' (a person/report is waiting).
 const TASK_PRIORITY_RANK: Record<Task['priority'], number> = { urgent: 0, high: 1, medium: 2, low: 3 }
 
 export function signalPriorityRank(s: TodaySignal): number {
   switch (s.kind) {
     case 'task': return TASK_PRIORITY_RANK[s.task.priority] ?? 2
-    case 'inspection_triage': return 1
     case 'stale_flags': return 1
-    case 'draft_call': return 2
   }
 }
 
@@ -175,8 +119,6 @@ export function signalAgeDays(s: TodaySignal, today: string): number {
         : s.task.created_at.slice(0, 10)
       return Math.max(0, daysBetween(from, today))
     }
-    case 'inspection_triage': return s.ageDays
-    case 'draft_call': return s.ageDays
     case 'stale_flags': return s.oldestDays
   }
 }
@@ -203,12 +145,10 @@ export function rankToday<T extends TodaySignal>(signals: T[], today: string): T
 // re-runs this with its live task list.
 export function buildTodaySignals(input: {
   tasks: TaskSignal[]
-  triage: TriageSignal[] | null
-  draftCalls: DraftCallSignal[] | null
   staleFlags: StaleFlagSignal[] | null
 }, today: string): TodaySignal[] {
   return rankToday(
-    [...input.tasks, ...(input.triage ?? []), ...(input.draftCalls ?? []), ...(input.staleFlags ?? [])],
+    [...input.tasks, ...(input.staleFlags ?? [])],
     today
   )
 }
@@ -219,7 +159,7 @@ export function capSignals<T>(signals: T[], cap: number = TODAY_CAP): { shown: T
     : { shown: signals.slice(0, cap), more: signals.length - cap }
 }
 
-// Today-lane cap: link signals (triage / calls / flags) are few and
+// Today-lane cap: link signals (stale flags) are few and
 // each represents a person or report waiting — they are NEVER hidden.
 // Only task rows are capped, at whatever room the links leave
 // (TODAY_CAP − links), never below TODAY_TASK_FLOOR. Ranked order is

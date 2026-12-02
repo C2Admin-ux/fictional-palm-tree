@@ -21,7 +21,7 @@ import {
   propertyColor, propertyAbbr,
 } from '@/lib/utils'
 import {
-  type DashboardTask, type TriageSourceRow, type DraftCallSourceRow,
+  type DashboardTask,
   type StaleFlagSourceRow, type CapexSignalRow, type DecisionContractRow,
   type DecisionPolicyRow, type SeasonSettingRow,
 } from '@/lib/dashboard/signals'
@@ -56,15 +56,12 @@ export default async function DashboardPage() {
   const in30 = addDaysToDate(today, 30)
   const in90 = addDaysToDate(today, 90)
   const weekAgo = addDaysToDate(today, -7)
-  const draftCallCutoff = new Date(Date.now() - 1 * 86400000).toISOString()
   const staleFlagCutoff = new Date(Date.now() - 3 * 86400000).toISOString()
 
   const [
     { data: auth },
     propertiesRes,
     tasksRes,
-    triageRes,
-    callsRes,
     flagsRes,
     capexRes,
     contractsRes,
@@ -84,16 +81,6 @@ export default async function DashboardPage() {
     // volume, widen it by ±1 day beyond the client horizon to absorb
     // timezone drift (and keep null-due rows: blockers and subtasks).
     supabase.from('tasks').select('*, properties(name)').neq('status', 'done'),
-    // Submitted walks with untriaged findings: the embed is filtered to
-    // disposition='open' so only the untriaged rows ride along.
-    supabase.from('inspections')
-      .select('id, inspection_date, properties(name), inspection_items(disposition)')
-      .eq('status', 'submitted')
-      .eq('inspection_items.disposition', 'open'),
-    supabase.from('calls')
-      .select('id, title, created_at, pmcs(name), call_items(kind)')
-      .eq('status', 'draft')
-      .lte('created_at', draftCallCutoff),
     supabase.from('inspection_items')
       .select('id, inspection_id, disposition_at, inspections!inner(properties(name))')
       .eq('disposition', 'flagged')
@@ -136,10 +123,6 @@ export default async function DashboardPage() {
   const propertyNames = Object.fromEntries(properties.map(p => [p.id, p.name]))
 
   // ── Raw signal sources (each individually guarded) ─────────
-  const triageRows = triageRes.error ? null
-    : ((triageRes.data ?? []) as unknown as TriageSourceRow[])
-  const callRows = callsRes.error ? null
-    : ((callsRes.data ?? []) as unknown as DraftCallSourceRow[])
   const flagRows = flagsRes.error ? null
     : ((flagsRes.data ?? []) as unknown as StaleFlagSourceRow[])
 
@@ -196,8 +179,6 @@ export default async function DashboardPage() {
 
       <DashboardLanes
         initialTasks={tasks}
-        triageRows={triageRows}
-        callRows={callRows}
         flagRows={flagRows}
         capexSignals={capexSignals}
         contracts={contracts}
