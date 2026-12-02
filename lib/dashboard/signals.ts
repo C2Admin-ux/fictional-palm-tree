@@ -29,52 +29,13 @@ export { daysBetween } from '@/lib/utils'
 
 // ── TODAY — ranked actionable list ───────────────────────────
 
+// Tasks only: the inspection-triage, call-review and stale-flag link
+// rows were retired (Dec 2026) — findings are worked from the property
+// page and site-visit sheet, calls from the Calls page.
 export type TaskSignal = { kind: 'task'; id: string; task: DashboardTask }
-export type StaleFlagSignal = {
-  kind: 'stale_flags'; id: string; href: string
-  title: string; propertyName: string | null; count: number; oldestDays: number
-}
-export type TodayLinkSignal = StaleFlagSignal
-export type TodaySignal = TaskSignal | TodayLinkSignal
+export type TodaySignal = TaskSignal
 
 export const TODAY_CAP = 10
-// Even when link signals crowd the lane, at least this many task rows
-// always show before the "{n} more tasks" overflow.
-export const TODAY_TASK_FLOOR = 4
-
-// ── Raw source rows → link signals ───────────────────────────
-// The server page passes its query rows through untransformed; the
-// client lane builds the signals against ITS local `today`, so ages and
-// day counts can never drift from the server's clock/timezone.
-
-export type StaleFlagSourceRow = {
-  id: string; inspection_id: string; disposition_at: string | null
-  inspections: { properties: { name: string } | null } | null
-}
-
-export function buildStaleFlagSignals(
-  rows: StaleFlagSourceRow[] | null, today: string
-): StaleFlagSignal[] | null {
-  if (rows == null) return null
-  return Array.from(
-    rows
-      .reduce((acc, row) => {
-        const entry = acc.get(row.inspection_id) ?? {
-          count: 0, oldestDays: 0,
-          propertyName: row.inspections?.properties?.name ?? null,
-        }
-        entry.count += 1
-        entry.oldestDays = Math.max(entry.oldestDays,
-          row.disposition_at != null ? Math.max(0, daysBetween(row.disposition_at.slice(0, 10), today)) : 0)
-        return acc.set(row.inspection_id, entry)
-      }, new Map<string, { count: number; oldestDays: number; propertyName: string | null }>())
-      .entries()
-  ).map(([inspectionId, g]) => ({
-    kind: 'stale_flags' as const, id: `flags:${inspectionId}`, href: `/inspections/${inspectionId}`,
-    title: `${g.count} flagged finding${g.count === 1 ? '' : 's'} not yet communicated`,
-    propertyName: g.propertyName, count: g.count, oldestDays: g.oldestDays,
-  }))
-}
 
 // My actionable tasks due today or overdue — the same MINE / AWAKE /
 // UNBLOCKED predicates as the tasks page Agenda (lib/tasks/agenda.ts),
@@ -94,33 +55,23 @@ export function selectTodayTasks(
 }
 
 export function isOverdueSignal(s: TodaySignal, today: string): boolean {
-  return s.kind === 'task' && s.task.due_date != null && s.task.due_date < today
+  return s.task.due_date != null && s.task.due_date < today
 }
 
-// Urgency rank shared by the mixed Today list. Tasks use their own
-// priority; the one non-task signal slots in beside it: a flag going
-// stale reads as 'high' (a person/report is waiting).
+// Urgency rank for the Today list — the task's own priority.
 const TASK_PRIORITY_RANK: Record<Task['priority'], number> = { urgent: 0, high: 1, medium: 2, low: 3 }
 
 export function signalPriorityRank(s: TodaySignal): number {
-  switch (s.kind) {
-    case 'task': return TASK_PRIORITY_RANK[s.task.priority] ?? 2
-    case 'stale_flags': return 1
-  }
+  return TASK_PRIORITY_RANK[s.task.priority] ?? 2
 }
 
 // Age tie-break: older signals rise. Tasks age from their due date
-// (overdue) or creation date; link signals carry their own age.
+// (overdue) or creation date.
 export function signalAgeDays(s: TodaySignal, today: string): number {
-  switch (s.kind) {
-    case 'task': {
-      const from = s.task.due_date != null && s.task.due_date < today
-        ? s.task.due_date
-        : s.task.created_at.slice(0, 10)
-      return Math.max(0, daysBetween(from, today))
-    }
-    case 'stale_flags': return s.oldestDays
-  }
+  const from = s.task.due_date != null && s.task.due_date < today
+    ? s.task.due_date
+    : s.task.created_at.slice(0, 10)
+  return Math.max(0, daysBetween(from, today))
 }
 
 // The Today ranking: overdue tasks first (oldest due date, then
@@ -131,8 +82,7 @@ export function rankToday<T extends TodaySignal>(signals: T[], today: string): T
     const bo = isOverdueSignal(b, today)
     if (ao !== bo) return ao ? -1 : 1
     if (ao && bo) {
-      const byDue = ((a as TaskSignal).task.due_date ?? '')
-        .localeCompare((b as TaskSignal).task.due_date ?? '')
+      const byDue = (a.task.due_date ?? '').localeCompare(b.task.due_date ?? '')
       if (byDue !== 0) return byDue
     }
     const byPriority = signalPriorityRank(a) - signalPriorityRank(b)
@@ -141,16 +91,10 @@ export function rankToday<T extends TodaySignal>(signals: T[], today: string): T
   })
 }
 
-// Merge + rank, omitting null (failed/absent) sources — the client lane
-// re-runs this with its live task list.
-export function buildTodaySignals(input: {
-  tasks: TaskSignal[]
-  staleFlags: StaleFlagSignal[] | null
-}, today: string): TodaySignal[] {
-  return rankToday(
-    [...input.tasks, ...(input.staleFlags ?? [])],
-    today
-  )
+// Rank the Today lane — the client lane re-runs this with its live
+// task list.
+export function buildTodaySignals(input: { tasks: TaskSignal[] }, today: string): TodaySignal[] {
+  return rankToday(input.tasks, today)
 }
 
 export function capSignals<T>(signals: T[], cap: number = TODAY_CAP): { shown: T[]; more: number } {
@@ -159,19 +103,11 @@ export function capSignals<T>(signals: T[], cap: number = TODAY_CAP): { shown: T
     : { shown: signals.slice(0, cap), more: signals.length - cap }
 }
 
-// Today-lane cap: link signals (stale flags) are few and
-// each represents a person or report waiting — they are NEVER hidden.
-// Only task rows are capped, at whatever room the links leave
-// (TODAY_CAP − links), never below TODAY_TASK_FLOOR. Ranked order is
-// preserved; the overflow count is tasks only ("{n} more tasks →").
+// Today-lane cap: at most TODAY_CAP rows, ranked order preserved; the
+// overflow reads "{n} more tasks →".
 export function capToday(signals: TodaySignal[]): { shown: TodaySignal[]; moreTasks: number } {
-  const linkCount = signals.reduce((n, s) => n + (s.kind === 'task' ? 0 : 1), 0)
-  const taskCount = signals.length - linkCount
-  const taskCap = Math.max(TODAY_CAP - linkCount, TODAY_TASK_FLOOR)
-  if (taskCount <= taskCap) return { shown: signals, moreTasks: 0 }
-  let kept = 0
-  const shown = signals.filter(s => s.kind !== 'task' || ++kept <= taskCap)
-  return { shown, moreTasks: taskCount - taskCap }
+  const { shown, more } = capSignals(signals, TODAY_CAP)
+  return { shown, moreTasks: more }
 }
 
 // ── DECISIONS WAITING — the executive queue ──────────────────

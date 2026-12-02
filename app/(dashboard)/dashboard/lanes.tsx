@@ -18,12 +18,11 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import type { Task, Contact, Property, CapexProject } from '@/lib/supabase/types'
 import {
-  buildTodaySignals, buildStaleFlagSignals,
+  buildTodaySignals,
   capToday, capSignals, selectTodayTasks, selectWeekTasks, selectWaitingBids,
   seasonalWindows, assembleDecisions, isOverdueSignal, signalAgeDays, daysBetween,
   DECISIONS_CAP,
-  type DashboardTask, type TaskSignal, type TodayLinkSignal,
-  type StaleFlagSourceRow,
+  type DashboardTask, type TaskSignal,
   type CapexSignalRow, type DecisionContractRow, type DecisionPolicyRow,
   type SeasonSettingRow, type DecisionSignal, type WeekdayGroup,
   type WaitingBidsSignal, type SeasonalWindowLine,
@@ -45,7 +44,7 @@ import {
   cn, todayISO, formatDate, formatDateShort, propertyColor, propertyAbbr, PRIORITY_DOT,
 } from '@/lib/utils'
 import {
-  Flag, ChevronRight, Sun, Moon, Pencil,
+  Sun, Moon, Pencil,
   Scale, FileSignature, Shield, HardHat, CalendarRange, CalendarClock,
   CalendarDays,
 } from 'lucide-react'
@@ -90,16 +89,8 @@ function SignalRow({ href, className, children }: {
   return <div className={cn(base, className)}>{children}</div>
 }
 
-const LINK_ICONS = {
-  stale_flags: Flag,
-} as const
-
-const LINK_ICON_TONES = {
-  stale_flags: 'text-red-500',
-} as const
-
 export function DashboardLanes({
-  initialTasks, flagRows,
+  initialTasks,
   capexSignals, contracts, policies, seasonSettings, activePropertyIds,
   userId, serverToday, propertyNames, pulse,
 }: {
@@ -107,7 +98,6 @@ export function DashboardLanes({
   // sweep its children exactly like the tasks page does).
   initialTasks: DashboardTask[]
   // Raw signal source rows (null = that query failed; section omitted).
-  flagRows: StaleFlagSourceRow[] | null
   capexSignals: CapexSignalRow[] | null
   contracts: DecisionContractRow[] | null
   policies: DecisionPolicyRow[] | null
@@ -243,8 +233,7 @@ export function DashboardLanes({
   // ── Lane assembly — all client-side, all against local `today` ──
   const signals = useMemo(() => buildTodaySignals({
     tasks: selectTodayTasks(renderTasks, userId, today),
-    staleFlags: buildStaleFlagSignals(flagRows, today),
-  }, today), [renderTasks, userId, today, flagRows])
+  }, today), [renderTasks, userId, today])
 
   const { shown, moreTasks } = capToday(signals)
   const overdueCount = signals.filter(s => isOverdueSignal(s, today)).length
@@ -266,7 +255,7 @@ export function DashboardLanes({
   const snoozedAway = useMemo(() => {
     if (snoozedIds.size === 0) return []
     const inGuide = new Set([
-      ...signals.filter((s): s is TaskSignal => s.kind === 'task').map(s => s.id),
+      ...signals.map(s => s.id),
       ...weekGroups.flatMap(g => g.tasks.map(t => t.id)),
     ])
     return Array.from(snoozedIds)
@@ -292,10 +281,10 @@ export function DashboardLanes({
         </div>
         {shown.length === 0 ? (
           <p className="px-4 py-5 text-sm text-slate-400">Nothing needs you today — enjoy the quiet ✓</p>
-        ) : shown.map(s => s.kind === 'task'
-          ? <TodayTaskRow key={s.id} signal={s} today={today}
-              exitPhase={phaseOf(s.id)} onComplete={completeTask} onSnooze={snoozeTask} onDue={setDue} onPatch={patchTask} onEdit={openEditor} />
-          : <TodayLinkRow key={s.id} signal={s} />)}
+        ) : shown.map(s => (
+          <TodayTaskRow key={s.id} signal={s} today={today}
+            exitPhase={phaseOf(s.id)} onComplete={completeTask} onSnooze={snoozeTask} onDue={setDue} onPatch={patchTask} onEdit={openEditor} />
+        ))}
         {moreTasks > 0 && (
           <Link href="/tasks" className="block px-4 py-2 text-xs text-blue-600 hover:underline">
             {moreTasks} more task{moreTasks === 1 ? '' : 's'} →
@@ -437,22 +426,6 @@ function RowStatus({ task, onComplete, onPatch }: {
       )}
       <StatusPill task={task} onDone={() => onComplete(task)} onPatch={fields => onPatch(task, fields)} />
     </span>
-  )
-}
-
-// Non-task signals deep-link to where the work happens.
-function TodayLinkRow({ signal }: { signal: TodayLinkSignal }) {
-  const Icon = LINK_ICONS[signal.kind]
-  const propertyName = signal.propertyName
-  const ageLabel = `oldest ${signal.oldestDays}d`
-  return (
-    <SignalRow href={signal.href}>
-      <Icon size={14} className={cn('flex-shrink-0', LINK_ICON_TONES[signal.kind])} />
-      <span className="flex-1 min-w-0 truncate text-sm text-slate-800">{signal.title}</span>
-      {propertyName && <PropertyChip name={propertyName} />}
-      <span className="text-xs text-slate-400 flex-shrink-0 whitespace-nowrap">{ageLabel}</span>
-      <ChevronRight size={14} className="text-slate-300 flex-shrink-0" />
-    </SignalRow>
   )
 }
 

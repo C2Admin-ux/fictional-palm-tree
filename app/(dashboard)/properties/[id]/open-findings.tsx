@@ -22,11 +22,11 @@ import { cn, formatDate, PRIORITY_DOT } from '@/lib/utils'
 import { signedPhotoUrls, type SignedPhotoUrl } from '@/lib/inspections/photos'
 import { instanceLabel } from '@/lib/inspections/sections'
 import { DISPOSITIONS, DISPOSITION_LABELS, isOpenFinding, isSettled, needsVerification, normalizeDisposition, type Disposition } from '@/lib/inspections/dispositions'
-import { confirmFinding, undoConfirm } from '@/lib/inspections/confirm'
+import { confirmFinding, undoConfirm, type ConfirmPrior } from '@/lib/inspections/confirm'
 import { invalidateInspectionReports } from '@/lib/inspections/invalidate'
 import { toast } from '@/components/ui/toast'
 import { DispositionChip } from '@/components/inspections/disposition-chip'
-import { Camera, ClipboardCheck, ClipboardList } from 'lucide-react'
+import { Camera, Check, ClipboardCheck, ClipboardList, MapPinCheck } from 'lucide-react'
 
 // Lean row the server page assembles — first photo only, minimal
 // inspection join.
@@ -112,9 +112,22 @@ function StatusSelect({ row, onChange }: { row: OpenFindingRow; onChange: (field
   )
 }
 
-function FindingRow({ row, thumbUrl, onChange }: { row: OpenFindingRow; thumbUrl: string | undefined; onChange: (fields: Partial<OpenFindingRow>) => void }) {
+// `onToggleCheck` present = the row is selectable for the batch
+// "Confirm on site" action (full list only; settled rows aren't).
+function FindingRow({ row, thumbUrl, onChange, checked = false, onToggleCheck }: {
+  row: OpenFindingRow; thumbUrl: string | undefined; onChange: (fields: Partial<OpenFindingRow>) => void
+  checked?: boolean; onToggleCheck?: () => void
+}) {
   return (
-    <div className="flex items-center gap-3 py-2 border-b border-slate-200/70 last:border-0">
+    <div className={cn('flex items-center gap-3 py-2 border-b border-slate-200/70 last:border-0', checked && 'bg-blue-50/50')}>
+      {onToggleCheck && (
+        <button type="button" onClick={onToggleCheck} aria-pressed={checked}
+          title="Select for Confirm on site"
+          className={cn('w-4 h-4 rounded border flex items-center justify-center flex-shrink-0 transition-colors',
+            checked ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-300 text-transparent hover:border-blue-400')}>
+          <Check size={11} strokeWidth={3} />
+        </button>
+      )}
       {row.thumb_path && thumbUrl ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={thumbUrl} alt=""
@@ -227,6 +240,52 @@ export function PropertyFindingsList({ rows: initialRows, propertyId }: { rows: 
   const active = FILTERS.find(f => f.id === filter) ?? FILTERS[0]
   const visible = rows.filter(active.match)
 
+  // Batch "Confirm on site": after a PM call, tick everything they said
+  // is done and move it in one go. Each row runs the same confirmFinding
+  // path as the single-row select (linked task completed, queued under
+  // "Verify in person" on the site-visit sheet); one toast, one Undo.
+  const supabase = useMemo(() => createClient(), [])
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set())
+  const [confirming, setConfirming] = useState(false)
+  const selectable = (r: OpenFindingRow) => !isSettled(r.disposition)
+  const visibleSelectable = visible.filter(selectable)
+  const picked = visibleSelectable.filter(r => checkedIds.has(r.id))
+  const toggle = (id: string) => setCheckedIds(prev => {
+    const next = new Set(prev)
+    if (next.has(id)) next.delete(id); else next.add(id)
+    return next
+  })
+  async function confirmPicked() {
+    if (picked.length === 0 || confirming) return
+    setConfirming(true)
+    const results = await Promise.all(picked.map(async r => ({ row: r, res: await confirmFinding(supabase, r) })))
+    const done: { row: OpenFindingRow; prior: ConfirmPrior }[] = []
+    for (const { row, res } of results) if ('prior' in res) done.push({ row, prior: res.prior })
+    const failed = results.length - done.length
+    const now = new Date().toISOString()
+    const doneIds = new Set(done.map(d => d.row.id))
+    setRows(prev => prev.map(r => doneIds.has(r.id) ? { ...r, disposition: 'confirm', disposition_at: now } : r))
+    setCheckedIds(new Set())
+    setConfirming(false)
+    if (done.length > 0) {
+      void invalidateInspectionReports(supabase, Array.from(new Set(done.map(d => d.row.inspection_id))))
+      toast(`${done.length} finding${done.length === 1 ? '' : 's'} moved to Confirm on site${failed ? ` — ${failed} failed` : ''}`, {
+        action: { label: 'Undo', onClick: async () => {
+          const errs = await Promise.all(done.map(d => undoConfirm(supabase, d.row.id, d.prior)))
+          const restored = done.filter((_, i) => !errs[i])
+          const priorById = new Map(restored.map(d => [d.row.id, d.row]))
+          setRows(prev => prev.map(r => {
+            const p = priorById.get(r.id)
+            return p ? { ...r, disposition: p.disposition, disposition_note: p.disposition_note, disposition_at: p.disposition_at } : r
+          }))
+          if (restored.length < done.length) toast(`Couldn't undo ${done.length - restored.length} finding(s)`, { tone: 'error' })
+        } },
+      })
+    } else if (failed) {
+      toast(`Couldn't update ${failed} finding${failed === 1 ? '' : 's'}`, { tone: 'error' })
+    }
+  }
+
   if (rows.length === 0) return null
 
   return (
@@ -256,12 +315,33 @@ export function PropertyFindingsList({ rows: initialRows, propertyId }: { rows: 
           ))}
         </div>
       </div>
+      {visibleSelectable.length > 0 && (
+        <div className="flex items-center gap-3 mb-1 pb-2 border-b border-slate-200/70 text-xs text-slate-500 flex-wrap">
+          <button type="button" className="hover:text-blue-600"
+            onClick={() => setCheckedIds(picked.length === visibleSelectable.length
+              ? new Set() : new Set(visibleSelectable.map(r => r.id)))}>
+            {picked.length === visibleSelectable.length ? 'Clear selection' : `Select all ${visibleSelectable.length} shown`}
+          </button>
+          {picked.length > 0 && (
+            <>
+              <span>{picked.length} selected</span>
+              <button type="button" onClick={confirmPicked} disabled={confirming}
+                className="btn-secondary text-xs py-1 flex items-center gap-1 disabled:opacity-50">
+                <MapPinCheck size={12} />
+                {confirming ? 'Updating…' : `PM says done — Confirm on site (${picked.length})`}
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {visible.length === 0
         ? <p className="text-xs text-slate-400 italic">
             {filter === 'active' ? 'Nothing outstanding — all findings are settled.' : 'Nothing under this filter'}
           </p>
         : visible.map(row => (
           <FindingRow key={row.id} row={row} onChange={f => patch(row.id, f)}
+            checked={checkedIds.has(row.id)}
+            onToggleCheck={selectable(row) ? () => toggle(row.id) : undefined}
             thumbUrl={row.thumb_path ? thumbs[row.thumb_path]?.url : undefined} />
         ))}
     </div>

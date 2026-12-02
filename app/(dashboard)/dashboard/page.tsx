@@ -21,8 +21,7 @@ import {
   propertyColor, propertyAbbr,
 } from '@/lib/utils'
 import {
-  type DashboardTask,
-  type StaleFlagSourceRow, type CapexSignalRow, type DecisionContractRow,
+  type DashboardTask, type CapexSignalRow, type DecisionContractRow,
   type DecisionPolicyRow, type SeasonSettingRow,
 } from '@/lib/dashboard/signals'
 import { isMine } from '@/lib/tasks/agenda'
@@ -56,13 +55,11 @@ export default async function DashboardPage() {
   const in30 = addDaysToDate(today, 30)
   const in90 = addDaysToDate(today, 90)
   const weekAgo = addDaysToDate(today, -7)
-  const staleFlagCutoff = new Date(Date.now() - 3 * 86400000).toISOString()
 
   const [
     { data: auth },
     propertiesRes,
     tasksRes,
-    flagsRes,
     capexRes,
     contractsRes,
     policiesRes,
@@ -81,11 +78,6 @@ export default async function DashboardPage() {
     // volume, widen it by ±1 day beyond the client horizon to absorb
     // timezone drift (and keep null-due rows: blockers and subtasks).
     supabase.from('tasks').select('*, properties(name)').neq('status', 'done'),
-    supabase.from('inspection_items')
-      .select('id, inspection_id, disposition_at, inspections!inner(properties(name))')
-      .eq('disposition', 'flagged')
-      .is('communicated_at', null)
-      .lte('disposition_at', staleFlagCutoff),
     supabase.from('capex_projects')
       .select('id, title, status, budget, actual_spend, bids_target, properties(name), capex_bids(vendor_name, status, amount, requested_at)')
       .in('status', ['planning', 'approved', 'in_progress']),
@@ -123,9 +115,6 @@ export default async function DashboardPage() {
   const propertyNames = Object.fromEntries(properties.map(p => [p.id, p.name]))
 
   // ── Raw signal sources (each individually guarded) ─────────
-  const flagRows = flagsRes.error ? null
-    : ((flagsRes.data ?? []) as unknown as StaleFlagSourceRow[])
-
   const capexRows = (capexRes.data ?? []) as unknown as CapexRow[]
   const capexSignals: CapexSignalRow[] | null = capexRes.error ? null
     : capexRows.map(p => ({
@@ -179,7 +168,6 @@ export default async function DashboardPage() {
 
       <DashboardLanes
         initialTasks={tasks}
-        flagRows={flagRows}
         capexSignals={capexSignals}
         contracts={contracts}
         policies={policies}
