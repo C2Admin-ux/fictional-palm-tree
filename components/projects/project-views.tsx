@@ -22,6 +22,8 @@ import { topLevel, openSubtasksOf } from '@/lib/tasks/subtasks'
 import { type TaskStore, patchTaskOptimistic, toggleDoneOptimistic } from '@/lib/tasks/mutations'
 import { toast } from '@/components/ui/toast'
 import { CalendarDays, Plus } from 'lucide-react'
+import { DueMenu } from '@/components/tasks/due-menu'
+import { FollowUpChip } from '@/components/tasks/row-cells'
 
 type RawRow = Task & {
   properties: { name: string } | null
@@ -193,6 +195,7 @@ export function ProjectBoard({ project }: { project: ProjectWithProp }) {
               tasks={tops.filter(t => t.status === col.status)
                 .sort((a, b) => (a.due_date ?? '9999').localeCompare(b.due_date ?? '9999'))}
               onOpen={t => { if (!suppressClick.current) openModal(t) }}
+              onPatch={(t, fields) => { void patchTaskOptimistic(supabase, store, t, fields) }}
               onAdd={title => addCard(col.status, title)} />
           ))}
         </div>
@@ -205,11 +208,14 @@ export function ProjectBoard({ project }: { project: ProjectWithProp }) {
   )
 }
 
-function Column({ status, hint, tasks, onOpen, onAdd }: {
+type CardPatch = (t: TaskWithRelations, fields: Partial<Task>) => void
+
+function Column({ status, hint, tasks, onOpen, onPatch, onAdd }: {
   status: Task['status']
   hint: string
   tasks: TaskWithRelations[]
   onOpen: (t: TaskWithRelations) => void
+  onPatch: CardPatch
   onAdd: (title: string) => void
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: status })
@@ -225,7 +231,7 @@ function Column({ status, hint, tasks, onOpen, onAdd }: {
         <span className="ml-auto text-[11px] text-slate-400">{hint}</span>
       </div>
       <div className="space-y-2 flex-1 min-h-[48px]">
-        {tasks.map(t => <DraggableCard key={t.id} task={t} onOpen={() => onOpen(t)} />)}
+        {tasks.map(t => <DraggableCard key={t.id} task={t} onOpen={() => onOpen(t)} onPatch={onPatch} />)}
         {tasks.length === 0 && !adding && (
           <p className="text-xs text-slate-300 italic px-1.5 py-2">Drop tasks here</p>
         )}
@@ -251,17 +257,22 @@ function Column({ status, hint, tasks, onOpen, onAdd }: {
   )
 }
 
-function DraggableCard({ task, onOpen }: { task: TaskWithRelations; onOpen: () => void }) {
+function DraggableCard({ task, onOpen, onPatch }: { task: TaskWithRelations; onOpen: () => void; onPatch: CardPatch }) {
   const { setNodeRef, attributes, listeners, isDragging } = useDraggable({ id: task.id })
   return (
     <div ref={setNodeRef} {...listeners} {...attributes} onClick={onOpen}
       className={cn('cursor-grab active:cursor-grabbing touch-manipulation select-none', isDragging && 'opacity-40')}>
-      <Card task={task} className="hover:shadow-md transition-shadow" />
+      <Card task={task} className="hover:shadow-md transition-shadow" onPatch={onPatch} />
     </div>
   )
 }
 
-function Card({ task: t, className }: { task: TaskWithRelations; className?: string }) {
+// onPatch present = live card: the due date and (for waiting cards) the
+// follow-up date are edited in place via the shared date menu, whose
+// wrapper swallows the click so the card's open-modal click doesn't
+// fire. Status stays a drag between columns. The drag overlay renders
+// without onPatch — a static picture of the card.
+function Card({ task: t, className, onPatch }: { task: TaskWithRelations; className?: string; onPatch?: CardPatch }) {
   const today = todayISO()
   const overdue = t.due_date != null && t.due_date < today && t.status !== 'done'
   const waitingOn = (t.contacts ?? []).map(c => c.full_name.split(' ')[0]).join(', ')
@@ -277,15 +288,23 @@ function Card({ task: t, className }: { task: TaskWithRelations; className?: str
             {t.properties.name}
           </span>
         )}
-        {t.due_date && (
+        {onPatch && t.status !== 'done' ? (
+          <DueMenu align="left" value={t.due_date} onSelect={date => onPatch(t, { due_date: date })}
+            trigger={
+              <span className={cn('flex items-center gap-1 rounded px-1 -mx-1 hover:bg-slate-100 transition-colors',
+                overdue && 'text-red-600 font-medium', !t.due_date && 'text-slate-400 italic')}>
+                <CalendarDays size={11} />{t.due_date ? formatDateShort(t.due_date) : 'no date'}
+              </span>
+            } />
+        ) : t.due_date && (
           <span className={cn('flex items-center gap-1', overdue && 'text-red-600 font-medium')}>
             <CalendarDays size={11} />{formatDateShort(t.due_date)}
           </span>
         )}
         {t.status === 'waiting' && waitingOn && <span className="text-purple-600">on {waitingOn}</span>}
-        {t.status === 'waiting' && t.follow_up_on && (
-          <span className="text-purple-600">chase {formatDateShort(t.follow_up_on)}</span>
-        )}
+        {t.status === 'waiting' && (onPatch
+          ? <FollowUpChip followUpOn={t.follow_up_on} onSave={v => onPatch(t, { follow_up_on: v })} />
+          : t.follow_up_on && <span className="text-purple-600">chase {formatDateShort(t.follow_up_on)}</span>)}
         <span className="ml-auto text-slate-500">{t.assignee_name ? `→ ${t.assignee_name.split(' ')[0]}` : ''}</span>
       </div>
     </div>

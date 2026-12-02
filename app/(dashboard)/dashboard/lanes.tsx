@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
-import type { Task } from '@/lib/supabase/types'
+import type { Task, Contact, Property, CapexProject } from '@/lib/supabase/types'
 import {
   buildTodaySignals, buildStaleFlagSignals,
   capToday, capSignals, selectTodayTasks, selectWeekTasks, selectWaitingBids,
@@ -34,7 +34,10 @@ import {
   type TaskStore, toggleDoneOptimistic, snoozeTaskOptimistic, patchTaskOptimistic,
 } from '@/lib/tasks/mutations'
 import { CompleteCircle, StatusPill, FollowUpChip } from '@/components/tasks/row-cells'
-import { InlineSelect, PRIORITY_OPTIONS } from '@/components/ui/inline-edit'
+import { InlineSelect, InlineText, PRIORITY_OPTIONS } from '@/components/ui/inline-edit'
+import { TaskFormModal } from '@/components/tasks/task-form-modal'
+import type { TaskWithRelations } from '@/components/tasks/task-row'
+import { toast } from '@/components/ui/toast'
 import { SnoozeMenu } from '@/components/tasks/snooze-menu'
 import { DueMenu } from '@/components/tasks/due-menu'
 import { CollapseOnComplete, useExitingRows, type ExitPhase } from '@/components/tasks/complete-collapse'
@@ -42,7 +45,7 @@ import {
   cn, todayISO, formatDate, formatDateShort, propertyColor, propertyAbbr, PRIORITY_DOT,
 } from '@/lib/utils'
 import {
-  Flag, ChevronRight, Sun, Moon,
+  Flag, ChevronRight, Sun, Moon, Pencil,
   Scale, FileSignature, Shield, HardHat, CalendarRange, CalendarClock,
   CalendarDays,
 } from 'lucide-react'
@@ -185,6 +188,53 @@ export function DashboardLanes({
     void patchTaskOptimistic(supabase, store, task, fields)
   }, [supabase, store])
 
+  // Full editor, opened in place (RTM-style: everything about a task is
+  // editable from wherever you see it). The row is re-read WITH its
+  // contacts first — the modal re-syncs task_contacts on save, so
+  // opening it from a contact-less dashboard row would wipe them. The
+  // select lists load once, on first open.
+  const [editing, setEditing] = useState<TaskWithRelations | null>(null)
+  const [modalData, setModalData] = useState<{
+    properties: Property[]; contacts: Contact[]; capexProjects: CapexProject[]
+  } | null>(null)
+  const openEditor = useCallback(async (task: DashboardTask) => {
+    const [row, lists] = await Promise.all([
+      supabase.from('tasks')
+        .select('*, properties(name), task_contacts(contact_id, contacts(*))')
+        .eq('id', task.id).maybeSingle(),
+      modalData != null ? null : Promise.all([
+        supabase.from('properties').select('*').eq('status', 'active').order('name'),
+        supabase.from('contacts').select('*').order('full_name'),
+        supabase.from('capex_projects').select('id, title, property_id')
+          .in('status', ['planning', 'approved', 'in_progress']).order('title'),
+      ]),
+    ])
+    if (row.error || !row.data) { toast('Could not open task', { tone: 'error' }); return }
+    if (lists) {
+      const [p, c, x] = lists
+      setModalData({
+        properties: (p.data ?? []) as Property[],
+        contacts: (c.data ?? []) as Contact[],
+        capexProjects: (x.data ?? []) as CapexProject[],
+      })
+    }
+    const { task_contacts, ...rest } = row.data as unknown as DashboardTask & {
+      task_contacts: { contact_id: string; contacts: Contact | null }[] | null
+    }
+    setEditing({
+      ...rest,
+      contacts: (task_contacts ?? []).map(tc => tc.contacts).filter((c): c is Contact => Boolean(c)),
+    })
+  }, [supabase, modalData])
+
+  // After a modal save, re-read just that row so every lane re-derives.
+  const refreshTask = useCallback(async (id: string) => {
+    const { data } = await supabase.from('tasks')
+      .select('*, properties(name)').eq('id', id).maybeSingle()
+    if (data) store.update(id, data as unknown as DashboardTask)
+    else store.remove(id)
+  }, [supabase, store])
+
   const snoozeTask = useCallback((task: DashboardTask, date: string) => {
     snoozeTaskOptimistic(supabase, store, task, date)
     setSnoozedIds(prev => new Set(prev).add(task.id))
@@ -244,7 +294,7 @@ export function DashboardLanes({
           <p className="px-4 py-5 text-sm text-slate-400">Nothing needs you today — enjoy the quiet ✓</p>
         ) : shown.map(s => s.kind === 'task'
           ? <TodayTaskRow key={s.id} signal={s} today={today}
-              exitPhase={phaseOf(s.id)} onComplete={completeTask} onSnooze={snoozeTask} onDue={setDue} onPatch={patchTask} />
+              exitPhase={phaseOf(s.id)} onComplete={completeTask} onSnooze={snoozeTask} onDue={setDue} onPatch={patchTask} onEdit={openEditor} />
           : <TodayLinkRow key={s.id} signal={s} />)}
         {moreTasks > 0 && (
           <Link href="/tasks" className="block px-4 py-2 text-xs text-blue-600 hover:underline">
@@ -266,17 +316,30 @@ export function DashboardLanes({
 
       {/* ── 3 · THIS WEEK ─────────────────────────────────── */}
       <WeekLane groups={weekGroups} waitingBids={waitingBids} seasons={seasons}
-        onComplete={completeTask} onSnooze={snoozeTask} onDue={setDue} onPatch={patchTask} />
+        onComplete={completeTask} onSnooze={snoozeTask} onDue={setDue} onPatch={patchTask} onEdit={openEditor} />
 
       {/* ── 4 · PORTFOLIO PULSE ───────────────────────────── */}
       {pulse}
+
+      {editing && modalData && (
+        <TaskFormModal
+          task={editing}
+          properties={modalData.properties}
+          contacts={modalData.contacts}
+          capexProjects={modalData.capexProjects}
+          allTasks={tasks}
+          onComplete={t => completeTask(t as DashboardTask)}
+          onClose={() => setEditing(null)}
+          onSave={() => { const id = editing.id; setEditing(null); void refreshTask(id) }}
+        />
+      )}
     </div>
   )
 }
 
 // One interactive task row: complete circle + title + property chip +
 // due accent + snooze — the tasks page affordances, dashboard-compact.
-function TodayTaskRow({ signal, today, exitPhase, onComplete, onSnooze, onDue, onPatch }: {
+function TodayTaskRow({ signal, today, exitPhase, onComplete, onSnooze, onDue, onPatch, onEdit }: {
   signal: TaskSignal
   today: string
   exitPhase: ExitPhase | null
@@ -284,6 +347,7 @@ function TodayTaskRow({ signal, today, exitPhase, onComplete, onSnooze, onDue, o
   onSnooze: (task: DashboardTask, date: string) => void
   onDue: (task: DashboardTask, date: string | null) => void
   onPatch: (task: DashboardTask, fields: Partial<Task>) => void
+  onEdit: (task: DashboardTask) => void
 }) {
   const t = signal.task
   const overdue = isOverdueSignal(signal, today)
@@ -295,10 +359,7 @@ function TodayTaskRow({ signal, today, exitPhase, onComplete, onSnooze, onDue, o
         overdue && 'border-l-2 border-l-red-400')}>
         <PriorityDot task={t} onPatch={onPatch} />
         <CompleteCircle isDone={t.status === 'done' || leaving} onToggle={() => onComplete(t)} />
-        <span className={cn('flex-1 min-w-0 truncate text-sm text-slate-800',
-          (t.status === 'done' || leaving) && 'line-through text-slate-400')}>
-          {t.title}
-        </span>
+        <RowTitle task={t} done={t.status === 'done' || leaving} tone="text-slate-800" onPatch={onPatch} onEdit={onEdit} />
         {t.properties?.name && <PropertyChip name={t.properties.name} />}
         <RowStatus task={t} onComplete={onComplete} onPatch={onPatch} />
         <span className={cn('text-xs flex-shrink-0 whitespace-nowrap',
@@ -317,6 +378,29 @@ function TodayTaskRow({ signal, today, exitPhase, onComplete, onSnooze, onDue, o
           buttonClassName="md:opacity-0 md:group-hover:opacity-100" />
       </SignalRow>
     </CollapseOnComplete>
+  )
+}
+
+// Title — click to rename in place (same InlineText as the tasks page),
+// plus a hover pencil that opens the full editor without leaving.
+function RowTitle({ task, done, tone, onPatch, onEdit }: {
+  task: DashboardTask
+  done: boolean
+  tone: string
+  onPatch: (task: DashboardTask, fields: Partial<Task>) => void
+  onEdit: (task: DashboardTask) => void
+}) {
+  return (
+    <div className={cn('flex-1 min-w-0 flex items-center gap-1 text-sm', tone, done && 'line-through text-slate-400')}>
+      <InlineText
+        value={task.title}
+        onSave={v => { if (v.trim()) onPatch(task, { title: v.trim() }) }}
+      />
+      <button type="button" onClick={() => onEdit(task)} title="Edit details"
+        className="p-1 rounded flex-shrink-0 text-slate-300 hover:text-blue-500 transition-all md:opacity-0 md:group-hover:opacity-100">
+        <Pencil size={12} />
+      </button>
+    </div>
   )
 }
 
@@ -446,7 +530,7 @@ function DaysBadge({ date, today }: { date: string; today: string }) {
 
 // ── 3 · THIS WEEK ────────────────────────────────────────────
 
-function WeekLane({ groups, waitingBids, seasons, onComplete, onSnooze, onDue, onPatch }: {
+function WeekLane({ groups, waitingBids, seasons, onComplete, onSnooze, onDue, onPatch, onEdit }: {
   groups: WeekdayGroup[]
   waitingBids: WaitingBidsSignal[]
   seasons: SeasonalWindowLine[]
@@ -454,6 +538,7 @@ function WeekLane({ groups, waitingBids, seasons, onComplete, onSnooze, onDue, o
   onSnooze: (task: DashboardTask, date: string) => void
   onDue: (task: DashboardTask, date: string | null) => void
   onPatch: (task: DashboardTask, fields: Partial<Task>) => void
+  onEdit: (task: DashboardTask) => void
 }) {
   const taskCount = groups.reduce((s, g) => s + g.tasks.length, 0)
   const empty = taskCount === 0 && waitingBids.length === 0 && seasons.length === 0
@@ -481,7 +566,7 @@ function WeekLane({ groups, waitingBids, seasons, onComplete, onSnooze, onDue, o
             <SignalRow key={t.id} className="group hover:bg-slate-50 transition-colors">
               <PriorityDot task={t} onPatch={onPatch} />
               <CompleteCircle isDone={t.status === 'done'} onToggle={() => onComplete(t)} />
-              <span className="flex-1 min-w-0 truncate text-sm text-slate-700">{t.title}</span>
+              <RowTitle task={t} done={t.status === 'done'} tone="text-slate-700" onPatch={onPatch} onEdit={onEdit} />
               {t.properties?.name && <PropertyChip name={t.properties.name} />}
               <RowStatus task={t} onComplete={onComplete} onPatch={onPatch} />
               <DueMenu value={t.due_date} onSelect={date => onDue(t, date)}
