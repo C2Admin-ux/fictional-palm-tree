@@ -27,7 +27,8 @@ type DealRow = Pick<Deal,
 type ChecklistRow = { id: string; title: string; due_date: string; deal_id: string; deals: { name: string; stage: DealStage } | null }
 type CapitalRow = { deal_id: string; commitment: number | null; commitment_status: string | null }
 
-type Deadline = { key: string; date: string; dealId: string; dealName: string; what: string; kind: 'contract' | 'offer' | 'step' | 'checklist' }
+type Deadline = { key: string; date: string; dealId: string; dealName: string; what: string; kind: 'contract' | 'offer' | 'step' | 'checklist' | 'investor' }
+type FollowUpRow = { id: string; deal_id: string; follow_up_date: string; crm_contacts: { full_name: string } | null }
 
 // A long column list makes the typed select parser recurse too deep; '*' keeps it simple.
 const DEAL_COLS = '*, broker:crm_contacts!deals_broker_id_fkey(id, full_name)'
@@ -37,16 +38,21 @@ export default function AcquisitionsOverviewPage() {
   const [deals, setDeals] = useState<DealRow[]>([])
   const [checklist, setChecklist] = useState<ChecklistRow[]>([])
   const [capital, setCapital] = useState<CapitalRow[]>([])
+  const [followUps, setFollowUps] = useState<FollowUpRow[]>([])
   const [loading, setLoading] = useState(true)
   const [schemaGap, setSchemaGap] = useState<{ code?: string | null; message?: string | null } | null>(null)
 
   const fetchAll = useCallback(async () => {
     const horizon = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10)
-    const [dRes, cRes, kRes] = await Promise.all([
+    const [dRes, cRes, kRes, fRes] = await Promise.all([
       supabase.from('deals').select(DEAL_COLS).order('created_at', { ascending: false }),
       supabase.from('deal_checklist_items').select('id, title, due_date, deal_id, deals(name, stage)')
         .is('done_at', null).not('due_date', 'is', null).lte('due_date', horizon).order('due_date'),
       supabase.from('deal_contacts').select('deal_id, commitment, commitment_status').in('role', ['equity_partner', 'investor']),
+      // Investor follow-ups (0034); an error just means the column isn't there yet.
+      supabase.from('deal_contacts').select('id, deal_id, follow_up_date, crm_contacts(full_name)')
+        .in('role', ['equity_partner', 'investor']).not('follow_up_date', 'is', null).lte('follow_up_date', horizon)
+        .or('commitment_status.is.null,commitment_status.not.in.(funded,declined)').order('follow_up_date'),
     ])
     if (dRes.error) {
       if (isSchemaGapError(dRes.error)) setSchemaGap(dRes.error)
@@ -56,6 +62,7 @@ export default function AcquisitionsOverviewPage() {
     setDeals((dRes.data ?? []) as unknown as DealRow[])
     setChecklist(cRes.error ? [] : (cRes.data ?? []) as unknown as ChecklistRow[])
     setCapital(kRes.error ? [] : (kRes.data ?? []) as CapitalRow[])
+    setFollowUps(fRes.error ? [] : (fRes.data ?? []) as unknown as FollowUpRow[])
     if (cRes.error && isSchemaGapError(cRes.error)) setSchemaGap(cRes.error)
     setLoading(false)
   }, [supabase])
@@ -87,8 +94,13 @@ export default function AcquisitionsOverviewPage() {
       if (!c.deals || (!LIVE_STAGES.includes(c.deals.stage) && c.deals.stage !== 'closed')) continue
       out.push({ key: c.id, date: c.due_date, dealId: c.deal_id, dealName: c.deals.name, what: c.title, kind: 'checklist' })
     }
+    for (const f of followUps) {
+      const d = live.find(x => x.id === f.deal_id)
+      if (!d) continue
+      out.push({ key: f.id, date: f.follow_up_date, dealId: d.id, dealName: d.name, what: `Follow up with ${f.crm_contacts?.full_name ?? 'investor'}`, kind: 'investor' })
+    }
     return out.sort((a, b) => a.date.localeCompare(b.date))
-  }, [live, checklist])
+  }, [live, checklist, followUps])
 
   const equity = useMemo(() => live
     .filter(d => d.stage === 'offer' || d.stage === 'under_contract')
@@ -161,7 +173,7 @@ export default function AcquisitionsOverviewPage() {
         <section className="card p-4 lg:col-span-2">
           <h2 className="text-sm font-semibold text-slate-900 mb-2 flex items-center gap-1.5"><CalendarClock size={14} />Next 30 days</h2>
           {deadlines.length === 0 ? (
-            <p className="text-sm text-slate-400">Nothing due. Contract dates, offer deadlines, next steps and checklist items show here as they come up.</p>
+            <p className="text-sm text-slate-400">Nothing due. Contract dates, offer deadlines, next steps, checklist items and investor follow-ups show here as they come up.</p>
           ) : (
             <ul className="divide-y divide-slate-50">
               {deadlines.map(d => {

@@ -36,6 +36,8 @@ export function DealContactModal({ dealId, contactId, contactTypes, deals = [], 
     role: (contactTypes ? defaultRoleFor(contactTypes) : 'other') as DealContactRole,
     commitment: '',
     commitment_status: '',
+    entity_name: '',
+    follow_up_date: '',
     notes: '',
   })
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
@@ -60,6 +62,9 @@ export function DealContactModal({ dealId, contactId, contactTypes, deals = [], 
       commitment_status: (form.commitment_status || null) as 'interested' | 'soft_circled' | 'committed' | 'funded' | 'declined' | null,
       notes: form.notes.trim() || null,
       created_by: userId,
+      // Sent only when filled, so adding a person still works before 0034.
+      ...(form.entity_name.trim() ? { entity_name: form.entity_name.trim() } : {}),
+      ...(form.follow_up_date ? { follow_up_date: form.follow_up_date } : {}),
     })
     setSaving(false)
     if (error) {
@@ -111,6 +116,18 @@ export function DealContactModal({ dealId, contactId, contactTypes, deals = [], 
                 {COMMITMENT_STATUSES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
               </select>
             </div>
+            {form.role !== 'lender' && (
+              <>
+                <div>
+                  <label className="label">Investing entity</label>
+                  <input value={form.entity_name} onChange={set('entity_name')} className="input" placeholder="e.g. Smith Family Trust" />
+                </div>
+                <div>
+                  <label className="label">Follow up by</label>
+                  <input type="date" value={form.follow_up_date} onChange={set('follow_up_date')} className="input" />
+                </div>
+              </>
+            )}
           </div>
         )}
         <div>

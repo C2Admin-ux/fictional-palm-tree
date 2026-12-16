@@ -27,6 +27,7 @@ import { LogActivityModal } from '@/components/acquisitions/log-activity-modal'
 import { UnderwritingSection } from '@/components/acquisitions/underwriting-section'
 import { ChecklistSection, EquityProgress, HandoffBanner, IcSection, KeyDatesSection, LoanQuotesSection } from '@/components/acquisitions/lifecycle-sections'
 import { DealContactModal } from '@/components/acquisitions/deal-contact-modal'
+import { CompsSection, DocumentsSection, InvestmentCaseSection } from '@/components/acquisitions/deal-room'
 import { CONTACT_LITE_SELECT, contactLabel, type ContactLite } from '@/lib/acquisitions/contacts'
 import {
   COMMITMENT_STATUSES, DEAL_CONTACT_ROLES, DEAL_EXITS, DEAL_SOURCES, DEAL_STAGES, LIVE_STAGES, OFFER_STATUSES, PASS_REASONS, STAGE_LABEL, labelOf,
@@ -34,7 +35,7 @@ import {
 } from '@/lib/acquisitions/vocab'
 import { SCREEN_INPUTS, loadBuyBoxes, parseIntOrNull, parseMoney, screenFields } from '@/lib/acquisitions/data'
 import type { ScreenResult } from '@/lib/acquisitions/screen'
-import { ArrowLeft, ExternalLink, MessageSquarePlus, Plus, Trash2, XCircle, RotateCcw, Check, X, CircleHelp } from 'lucide-react'
+import { ArrowLeft, ExternalLink, FileText, MessageSquarePlus, Plus, Trash2, XCircle, RotateCcw, Check, X, CircleHelp } from 'lucide-react'
 
 type DealWithBroker = Deal & {
   broker: (Pick<CrmContact, 'id' | 'full_name' | 'email' | 'phone'> & { crm_organizations: { name: string } | null }) | null
@@ -174,6 +175,7 @@ export default function DealPage() {
             </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
+            <Link href={`/acquisitions/deals/${deal.id}/memo`} className="btn-secondary"><FileText size={14} />IC memo</Link>
             <button onClick={() => setShowLog(true)} className="btn-secondary"><MessageSquarePlus size={14} />Log activity</button>
             {live ? (
               <button onClick={() => setShowPass('passed')} className="btn-secondary"><XCircle size={14} />Pass</button>
@@ -290,6 +292,10 @@ export default function DealPage() {
           <UnderwritingSection deal={deal} userId={userId}
             onCurrentChanged={coc => patch({ year2_coc: coc })} />
 
+          <InvestmentCaseSection deal={deal} patch={patch} />
+
+          <DocumentsSection dealId={deal.id} userId={userId} />
+
           <section className="card p-4">
             <div className="flex items-center justify-between mb-1">
               <h2 className="text-sm font-semibold text-slate-900">Activity</h2>
@@ -313,13 +319,15 @@ export default function DealPage() {
 
           <IcSection dealId={deal.id} userId={userId} stage={deal.stage} />
 
+          <CompsSection deal={deal} userId={userId} />
+
           <LoanQuotesSection dealId={deal.id} contacts={contacts} userId={userId} />
 
           <ChecklistSection deal={deal} people={people} userId={userId} />
 
           <section className="card p-4 space-y-2">
             <h2 className="text-sm font-semibold text-slate-900">Notes</h2>
-            <InlineText value={deal.notes} multiline placeholder="Thesis, concerns, what we'd need to believe"
+            <InlineText value={deal.notes} multiline placeholder="Working notes, concerns, open questions"
               onSave={v => void patch({ notes: v.trim() || null })} displayClassName="whitespace-pre-wrap text-sm text-slate-700" />
           </section>
 
@@ -418,7 +426,9 @@ function PeopleSection({ people, equityTarget, onAdd, onChange }: {
                       {contactLabel(p.crm_contacts)}
                     </Link>
                   ) : <span className="text-sm text-slate-400">Hidden contact</span>}
-                  <div className="text-xs text-slate-500">{labelOf(DEAL_CONTACT_ROLES, p.role)}{p.notes ? ` · ${p.notes}` : ''}</div>
+                  <div className="text-xs text-slate-500">
+                    {labelOf(DEAL_CONTACT_ROLES, p.role)}{p.entity_name ? ` · via ${p.entity_name}` : ''}{p.notes ? ` · ${p.notes}` : ''}
+                  </div>
                 </div>
                 {capitalRole && (
                   <>
@@ -430,7 +440,18 @@ function PeopleSection({ people, equityTarget, onAdd, onChange }: {
                       }} displayClassName="text-xs tabular-nums" />
                     <InlineSelect value={p.commitment_status ?? ''}
                       options={[{ value: '', label: 'No status' }, ...COMMITMENT_STATUSES.map(c => ({ value: c.value, label: c.label }))]}
-                      onSave={v => void update(p, { commitment_status: (v || null) as DealContact['commitment_status'] })} />
+                      onSave={v => {
+                        const status = (v || null) as DealContact['commitment_status']
+                        // Stamp the funding date the first time it's marked funded.
+                        const extra = status === 'funded' && !p.funded_on && 'funded_on' in p ? { funded_on: new Date().toISOString().slice(0, 10) } : {}
+                        void update(p, { commitment_status: status, ...extra })
+                      }} />
+                    {p.role !== 'lender' && 'follow_up_date' in p && p.commitment_status !== 'funded' && p.commitment_status !== 'declined' && (
+                      <span className="text-xs text-slate-500 flex items-center gap-1">
+                        Follow up
+                        <InlineDate value={p.follow_up_date} emptyLabel="—" onSave={v => void update(p, { follow_up_date: v })} />
+                      </span>
+                    )}
                   </>
                 )}
                 <button onClick={() => { if (window.confirm(`Take ${p.crm_contacts?.full_name ?? 'this contact'} off this deal?`)) void remove(p) }}

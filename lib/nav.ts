@@ -8,7 +8,7 @@ import {
   LayoutDashboard, CheckSquare, Wrench,
   FileSignature, Shield, FileBarChart, ClipboardCheck, Phone, Settings,
   CalendarClock, Scale, FolderKanban,
-  Kanban, Users, MessagesSquare, Target, Gauge,
+  Kanban, Users, MessagesSquare, Target, Gauge, PiggyBank,
 } from 'lucide-react'
 
 export type NavItem = { href: string; label: string; icon: LucideIcon }
@@ -54,6 +54,7 @@ export const ACQ_NAV_ITEMS: NavItem[] = [
   { href: '/acquisitions',          label: 'Pipeline', icon: Kanban },
   { href: '/acquisitions/overview', label: 'Overview', icon: Gauge },
   { href: '/acquisitions/contacts', label: 'Contacts', icon: Users },
+  { href: '/acquisitions/capital',  label: 'Capital',  icon: PiggyBank },
   { href: '/acquisitions/activity', label: 'Activity', icon: MessagesSquare },
   { href: '/acquisitions/buy-box',  label: 'Buy box',  icon: Target },
 ]
