@@ -264,7 +264,7 @@ async function ingestListing(admin: Admin, p: Payload, externalId: string) {
 
 // ── Gmail CRM scan ────────────────────────────────────────────
 
-const LIVE_DEAL_STAGES = ['new', 'screening', 'underwriting', 'offer', 'under_contract'] as const
+const LIVE_DEAL_STAGES: ('new' | 'screening' | 'underwriting' | 'offer' | 'under_contract')[] = ['new', 'screening', 'underwriting', 'offer', 'under_contract']
 
 /** CRM contacts for these addresses; unknown addresses are left out. */
 async function knownContacts(admin: Admin, emails: string[]): Promise<{ id: string; email: string }[]> {
@@ -281,13 +281,13 @@ async function knownContacts(admin: Admin, emails: string[]): Promise<{ id: stri
 async function dealFromSubject(admin: Admin, contactId: string, subject: string | null): Promise<string | null> {
   if (!subject) return null
   const [asBroker, onDeal] = await Promise.all([
-    admin.from('deals').select('id, name').eq('broker_id', contactId).in('stage', LIVE_DEAL_STAGES as unknown as string[]),
+    admin.from('deals').select('id, name').eq('broker_id', contactId).in('stage', LIVE_DEAL_STAGES),
     admin.from('deal_contacts').select('deals(id, name, stage)').eq('contact_id', contactId),
   ])
   const deals = new Map<string, string>()
   for (const d of asBroker.data ?? []) deals.set(d.id, d.name)
   for (const row of (onDeal.data ?? []) as unknown as { deals: { id: string; name: string; stage: string } | null }[]) {
-    if (row.deals && (LIVE_DEAL_STAGES as readonly string[]).includes(row.deals.stage)) deals.set(row.deals.id, row.deals.name)
+    if (row.deals && (LIVE_DEAL_STAGES as string[]).includes(row.deals.stage)) deals.set(row.deals.id, row.deals.name)
   }
   const subj = subject.toLowerCase()
   const hits = Array.from(deals.entries()).filter(([, name]) => name.trim().length >= 4 && subj.includes(name.trim().toLowerCase()))
