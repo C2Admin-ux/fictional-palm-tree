@@ -270,6 +270,18 @@ The 120-day lead exists to leave runway for shopping replacements before a cance
 
 ---
 
+## 7b. Acquisitions mode
+
+The dropdown under the C2 logo switches between **Asset management** and **Acquisitions**. The URL decides the mode, so a link to `/acquisitions/...` always opens in Acquisitions. Asset management is unchanged.
+
+- **Pipeline** (`/acquisitions`): every live deal on a board by stage (New, Screening, Underwriting, Offer, Under contract, Closed). Drag a card to move it. The list view shows passed and lost deals with their reason.
+- **Deal page**: facts edited in place, next step and date, offers due, buy-box result, activity, bid log, stage history and notes. Passing asks for a reason, so we keep a record of what we walk from.
+- **Brokers**: the CRM. Relationship (new, warm, active, cold), markets, whether we're on their buyer list, deals they've sent and last contact. "Gone quiet" sorts the ones we haven't talked to longest.
+- **Activity**: every logged email, call, tour, text and note across deals and brokers.
+- **Buy box**: the screen every deal runs against. A deal **fits** when it passes every rule of an active box, is **near** when it misses one box only on price (within 15%) or units (within 5), and is **unknown** until units and price are known. Changing a box re-screens the live deals.
+
+**Automations.** `POST /api/acquisitions/ingest` (secured by `CRON_SECRET`) takes broker emails (`type: 'activity'`) and listings (`type: 'listing'`) from scripts. Stage changes, passes, new deals, logged activity and offers write a row to `acq_events`, which later workflows read from.
+
 ## 8. Reference
 
 ### Keyboard shortcuts

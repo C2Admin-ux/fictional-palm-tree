@@ -11,14 +11,18 @@ import { Toaster } from '@/components/ui/toast'
 import { GlobalQuickAdd } from '@/components/tasks/global-quick-add'
 import { CommandPalette } from '@/components/ui/command-palette'
 import { BottomTabBar } from '@/components/ui/bottom-tab-bar'
-import { NAV_ITEMS } from '@/lib/nav'
+import { NAV_ITEMS, ACQ_NAV_ITEMS, modeOf } from '@/lib/nav'
 import { Building2, LogOut, ChevronRight, ChevronDown, Menu, X, Plus, Archive } from 'lucide-react'
 import { withoutArchived } from '@/lib/properties'
+import { ModeSwitch } from '@/components/ui/mode-switch'
+import { LIVE_STAGES, STAGE_LABEL, type DealStage } from '@/lib/acquisitions/vocab'
 
+// Pipeline moved out of "coming soon" into the Acquisitions mode.
 const NAV_SOON = [
   { href: '/underwriting', label: 'Underwriting' },
-  { href: '/pipeline',     label: 'Pipeline' },
 ]
+
+type SidebarDeal = { id: string; name: string; stage: DealStage }
 
 type SidebarProperty = { id: string; name: string; status: Property['status'] }
 
@@ -31,6 +35,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [quickAddOpen, setQuickAddOpen] = useState(false)
   const [userId, setUserId] = useState<string | null>(null)
   const [archivedOpen, setArchivedOpen] = useState(false)
+  const mode = modeOf(pathname)
+  const [deals, setDeals] = useState<SidebarDeal[] | null>(null)
+
+  // Live deals for the Acquisitions sidebar — fetched the first time the
+  // mode is entered and refreshed on each navigation inside it. A
+  // missing table (migration 0031 not run yet) just leaves the list empty.
+  useEffect(() => {
+    if (mode !== 'acquisitions') return
+    supabase.from('deals').select('id, name, stage').in('stage', LIVE_STAGES).order('name')
+      .then(({ data, error }) => setDeals(error ? [] : ((data ?? []) as SidebarDeal[])))
+  }, [mode, pathname])
 
   useEffect(() => {
     // Full list on purpose: archived properties render in their own
@@ -84,6 +99,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   function isActive(href: string) {
     if (href === '/dashboard') return pathname === '/dashboard'
+    if (href === '/acquisitions') return pathname === '/acquisitions' || pathname.startsWith('/acquisitions/deals')
     return pathname.startsWith(href)
   }
 
@@ -118,7 +134,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
             <div className="flex-1">
               <div className="text-white font-semibold text-sm leading-none">C2 Capital</div>
-              <div className="text-slate-400 text-xs mt-0.5">Portfolio Platform</div>
+              <ModeSwitch mode={mode} />
             </div>
             <button
               onClick={() => setSidebarOpen(false)}
@@ -131,6 +147,47 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </div>
 
         <nav className="flex-1 overflow-y-auto scrollbar-thin py-3 px-2 space-y-0.5">
+          {mode === 'acquisitions' ? (
+            <>
+              <div className="px-2 py-1">
+                <span className="text-xs font-medium text-slate-500 uppercase tracking-wider">Acquisitions</span>
+              </div>
+              {ACQ_NAV_ITEMS.map(item => {
+                const Icon = item.icon
+                const active = isActive(item.href)
+                return (
+                  <Link key={item.href} href={item.href}
+                    className={cn('sidebar-item', active && 'sidebar-item-active')}>
+                    <Icon size={14} className="flex-shrink-0" />
+                    {item.label}
+                  </Link>
+                )
+              })}
+
+              {/* Live deals: where the property list sits in asset mode */}
+              <div className="px-2 pt-4 pb-1">
+                <span className="text-xs font-medium text-slate-500 uppercase tracking-wider">Live deals</span>
+              </div>
+              {deals && deals.length === 0 && (
+                <div className="px-2.5 py-1.5 text-xs text-slate-600">No live deals yet</div>
+              )}
+              {(deals ?? []).map(d => {
+                const active = pathname === `/acquisitions/deals/${d.id}`
+                return (
+                  <Link key={d.id} href={`/acquisitions/deals/${d.id}`}
+                    className={cn('sidebar-item', active && 'sidebar-item-active')}>
+                    <span className="w-5 h-5 rounded flex-shrink-0 flex items-center justify-center text-white text-xs font-bold"
+                      style={{ background: propertyColor(d.name) }}>
+                      {propertyAbbr(d.name)}
+                    </span>
+                    <span className="truncate text-xs flex-1">{d.name}</span>
+                    <span className="text-[10px] text-slate-500 flex-shrink-0">{STAGE_LABEL[d.stage]}</span>
+                  </Link>
+                )
+              })}
+            </>
+          ) : (
+            <>
           {/* Portfolio nav */}
           <div className="px-2 py-1">
             <span className="text-xs font-medium text-slate-500 uppercase tracking-wider">Portfolio</span>
@@ -189,7 +246,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </>
           )}
 
+            </>
+          )}
+
           {/* Coming soon */}
+          {mode === 'asset' && <>
           <div className="px-2 pt-4 pb-1">
             <span className="text-xs font-medium text-slate-600 uppercase tracking-wider">Coming Soon</span>
           </div>
@@ -200,6 +261,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               {item.label}
             </div>
           ))}
+          </>}
         </nav>
 
         {/* Footer */}
@@ -246,7 +308,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       {/* display:contents on screen; the wrapper exists only so the fixed
           tab bar can be print-hidden without touching its component. */}
       <div className="contents print:hidden">
-        <BottomTabBar onToggleProperties={() => setSidebarOpen(o => !o)} />
+        <BottomTabBar mode={mode} onToggleProperties={() => setSidebarOpen(o => !o)} />
       </div>
 
       <GlobalQuickAdd

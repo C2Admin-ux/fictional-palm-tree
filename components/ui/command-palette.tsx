@@ -21,7 +21,7 @@ import { toast } from '@/components/ui/toast'
 import { cn } from '@/lib/utils'
 import { useOverlayOpen } from '@/lib/ui/overlay'
 import { Overlay } from '@/components/ui/overlay'
-import { NAV_ITEMS } from '@/lib/nav'
+import { NAV_ITEMS, ACQ_NAV_ITEMS } from '@/lib/nav'
 import { Search, CornerDownLeft, Plus, Building2, ClipboardList } from 'lucide-react'
 
 type PaletteProperty = { id: string; name: string }
@@ -37,7 +37,7 @@ type Item = {
 }
 
 // Page rows derive from the shared nav list (lib/nav.ts).
-const NAV_ROWS: Item[] = NAV_ITEMS.map(n => ({
+const NAV_ROWS: Item[] = [...NAV_ITEMS, ...ACQ_NAV_ITEMS].map(n => ({
   key: `nav:${n.href}`, kind: 'page', label: n.label, href: n.href, icon: n.icon,
 }))
 
