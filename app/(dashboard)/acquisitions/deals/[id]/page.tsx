@@ -25,7 +25,6 @@ import { FitBadge, StageBadge } from '@/components/acquisitions/badges'
 import { ActivityTimeline, ACTIVITY_SELECT, type ActivityRow } from '@/components/acquisitions/activity-timeline'
 import { LogActivityModal } from '@/components/acquisitions/log-activity-modal'
 import { UnderwritingSection } from '@/components/acquisitions/underwriting-section'
-import { ChecklistSection, EquityProgress, HandoffBanner, IcSection, KeyDatesSection, LoanQuotesSection } from '@/components/acquisitions/lifecycle-sections'
 import { DealContactModal } from '@/components/acquisitions/deal-contact-modal'
 import { CONTACT_LITE_SELECT, contactLabel, type ContactLite } from '@/lib/acquisitions/contacts'
 import {
@@ -190,7 +189,6 @@ export default function DealPage() {
             {deal.pass_note && <span className="text-slate-500"> · {deal.pass_note}</span>}
           </div>
         )}
-        <div className="mt-3"><HandoffBanner deal={deal} onDone={fetchAll} /></div>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-3">
@@ -213,7 +211,6 @@ export default function DealPage() {
             </Row>
           </section>
 
-          <KeyDatesSection deal={deal} patch={patch} />
 
           <section className="card p-4 space-y-2.5">
             <h2 className="text-sm font-semibold text-slate-900">Facts</h2>
@@ -311,12 +308,6 @@ export default function DealPage() {
               setOffers((data ?? []) as DealOffer[])
             }} />
 
-          <IcSection dealId={deal.id} userId={userId} stage={deal.stage} />
-
-          <LoanQuotesSection dealId={deal.id} contacts={contacts} userId={userId} />
-
-          <ChecklistSection deal={deal} people={people} userId={userId} />
-
           <section className="card p-4 space-y-2">
             <h2 className="text-sm font-semibold text-slate-900">Notes</h2>
             <InlineText value={deal.notes} multiline placeholder="Thesis, concerns, what we'd need to believe"
@@ -397,7 +388,6 @@ function PeopleSection({ people, equityTarget, onAdd, onChange }: {
         <h2 className="text-sm font-semibold text-slate-900">People on this deal</h2>
         <button onClick={onAdd} className="text-xs text-blue-600 hover:underline flex items-center gap-1"><Plus size={12} />Add</button>
       </div>
-      <EquityProgress target={equityTarget} committed={committed} softCircled={softCircled} />
       {!equityTarget && (committed > 0 || softCircled > 0) && (
         <p className="text-xs text-slate-500 mb-2">
           Equity committed or funded: <span className="font-medium text-slate-800">{formatCurrency(committed)}</span>
