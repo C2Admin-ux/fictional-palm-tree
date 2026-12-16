@@ -297,6 +297,9 @@ export type Database = {
           buy_box_fit: 'fit' | 'near' | 'miss' | 'unknown'; screen: Json | null
           property_id: string | null; external_id: string | null; notes: string | null
           stage_changed_at: string; last_activity_at: string | null
+          year2_coc: number | null; going_in_cap: number | null; equity_required: number | null; equity_target: number | null
+          psa_date: string | null; dd_end_date: string | null; financing_deadline: string | null
+          hard_date: string | null; closing_date: string | null; earnest_money: number | null; closed_price: number | null
           created_by: string | null; created_at: string; updated_at: string
         }
         Insert: Partial<Omit<Database['public']['Tables']['deals']['Row'], 'price_per_unit'>> & { name: string }
@@ -383,11 +386,75 @@ export type Database = {
         Row: {
           id: string; name: string; markets: string[]; states: string[]
           min_units: number | null; max_price_per_unit: number | null; min_town_population: number | null
+          min_year2_coc: number | null
           active: boolean; notes: string | null; created_at: string; updated_at: string
         }
         Insert: Partial<Database['public']['Tables']['acq_buy_boxes']['Row']> & { name: string }
         Update: Partial<Database['public']['Tables']['acq_buy_boxes']['Row']>
         Relationships: []
+      }
+      acq_settings: {
+        Row: { key: string; value: Json; updated_by: string | null; updated_at: string }
+        Insert: Partial<Database['public']['Tables']['acq_settings']['Row']> & { key: string }
+        Update: Partial<Database['public']['Tables']['acq_settings']['Row']>
+        Relationships: []
+      }
+      deal_underwritings: {
+        Row: {
+          id: string; deal_id: string; kind: 'quick' | 'full' | 'ic' | 'broker'; label: string | null
+          inputs: Json; outputs: Json
+          purchase_price: number | null; noi_y1: number | null; noi_y2: number | null
+          year2_coc: number | null; going_in_cap: number | null; dscr: number | null; equity_required: number | null
+          irr: number | null; equity_multiple: number | null; model_url: string | null
+          is_current: boolean; notes: string | null
+          created_by: string | null; created_at: string; updated_at: string
+        }
+        Insert: Partial<Database['public']['Tables']['deal_underwritings']['Row']> & { deal_id: string }
+        Update: Partial<Database['public']['Tables']['deal_underwritings']['Row']>
+        Relationships: [{ foreignKeyName: 'deal_underwritings_deal_id_fkey'; columns: ['deal_id']; isOneToOne: false; referencedRelation: 'deals'; referencedColumns: ['id'] }]
+      }
+      deal_ic_reviews: {
+        Row: {
+          id: string; deal_id: string; review_date: string
+          decision: 'approved' | 'approved_with_conditions' | 'revise' | 'declined'
+          max_price: number | null; conditions: string | null; memo_url: string | null; notes: string | null
+          created_by: string | null; created_at: string; updated_at: string
+        }
+        Insert: Partial<Database['public']['Tables']['deal_ic_reviews']['Row']> & { deal_id: string; decision: Database['public']['Tables']['deal_ic_reviews']['Row']['decision'] }
+        Update: Partial<Database['public']['Tables']['deal_ic_reviews']['Row']>
+        Relationships: [{ foreignKeyName: 'deal_ic_reviews_deal_id_fkey'; columns: ['deal_id']; isOneToOne: false; referencedRelation: 'deals'; referencedColumns: ['id'] }]
+      }
+      deal_loan_quotes: {
+        Row: {
+          id: string; deal_id: string; lender_contact_id: string | null; lender_name: string | null
+          loan_type: 'agency' | 'bank' | 'credit_union' | 'life_co' | 'debt_fund' | 'bridge' | 'seller' | 'other'
+          loan_amount: number | null; ltv_pct: number | null; rate_pct: number | null
+          rate_type: 'fixed' | 'floating' | null
+          io_months: number | null; amort_years: number | null; term_years: number | null
+          dscr_min: number | null; fees_pct: number | null; prepay: string | null; recourse: string | null
+          status: 'indicative' | 'term_sheet' | 'selected' | 'declined'
+          quoted_on: string; notes: string | null
+          created_by: string | null; created_at: string; updated_at: string
+        }
+        Insert: Partial<Database['public']['Tables']['deal_loan_quotes']['Row']> & { deal_id: string }
+        Update: Partial<Database['public']['Tables']['deal_loan_quotes']['Row']>
+        Relationships: [
+          { foreignKeyName: 'deal_loan_quotes_deal_id_fkey'; columns: ['deal_id']; isOneToOne: false; referencedRelation: 'deals'; referencedColumns: ['id'] },
+          { foreignKeyName: 'deal_loan_quotes_lender_contact_id_fkey'; columns: ['lender_contact_id']; isOneToOne: false; referencedRelation: 'crm_contacts'; referencedColumns: ['id'] },
+        ]
+      }
+      deal_checklist_items: {
+        Row: {
+          id: string; deal_id: string
+          category: 'dd' | 'financing' | 'legal' | 'equity' | 'closing' | 'handoff' | 'other'
+          title: string; due_date: string | null; owner_id: string | null
+          done_at: string | null; done_by: string | null; notes: string | null
+          sort_order: number; template_key: string | null
+          created_by: string | null; created_at: string; updated_at: string
+        }
+        Insert: Partial<Database['public']['Tables']['deal_checklist_items']['Row']> & { deal_id: string; title: string }
+        Update: Partial<Database['public']['Tables']['deal_checklist_items']['Row']>
+        Relationships: [{ foreignKeyName: 'deal_checklist_items_deal_id_fkey'; columns: ['deal_id']; isOneToOne: false; referencedRelation: 'deals'; referencedColumns: ['id'] }]
       }
       acq_events: {
         Row: {
@@ -408,6 +475,7 @@ export type Database = {
       create_expiration_tasks: { Args: Record<never, never>; Returns: Json }
       archive_property: { Args: { p_property_id: string; p_reason?: string | null }; Returns: Record<string, unknown> }
       unarchive_property: { Args: { p_property_id: string; p_status?: string }; Returns: Record<string, unknown> }
+      acq_hand_off_deal: { Args: { p_deal_id: string }; Returns: string }
       search_calls: { Args: { q: string; p_series?: string | null; lim?: number }; Returns: { call_id: string; series_id: string | null; title: string; call_date: string; rank: number; snippet: string }[] }
     }
     Enums: Record<never, never>
@@ -457,3 +525,8 @@ export type CrmActivity = Database['public']['Tables']['crm_activities']['Row']
 export type DealOffer = Database['public']['Tables']['deal_offers']['Row']
 export type AcqBuyBox = Database['public']['Tables']['acq_buy_boxes']['Row']
 export type AcqEvent = Database['public']['Tables']['acq_events']['Row']
+export type AcqSetting = Database['public']['Tables']['acq_settings']['Row']
+export type DealUnderwriting = Database['public']['Tables']['deal_underwritings']['Row']
+export type DealIcReview = Database['public']['Tables']['deal_ic_reviews']['Row']
+export type DealLoanQuote = Database['public']['Tables']['deal_loan_quotes']['Row']
+export type DealChecklistItem = Database['public']['Tables']['deal_checklist_items']['Row']

@@ -3,8 +3,11 @@
 // Deal page — a small portal for one deal, like the property page:
 // facts edited in place, stage, next step, buy-box result, the people
 // on the deal (brokers, equity partners, lenders), activity, bid log
-// and stage history all here. Changing units, price or location
-// re-runs the buy-box screen.
+// and stage history all here, and the later life cycle: underwriting,
+// investment committee, debt quotes, key contract dates, the due
+// diligence and closing checklist, and the hand-off to Asset
+// management. Changing units, price, location or the current
+// underwriting re-runs the buy-box screen.
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
@@ -21,6 +24,8 @@ import { toast } from '@/components/ui/toast'
 import { FitBadge, StageBadge } from '@/components/acquisitions/badges'
 import { ActivityTimeline, ACTIVITY_SELECT, type ActivityRow } from '@/components/acquisitions/activity-timeline'
 import { LogActivityModal } from '@/components/acquisitions/log-activity-modal'
+import { UnderwritingSection } from '@/components/acquisitions/underwriting-section'
+import { ChecklistSection, EquityProgress, HandoffBanner, IcSection, KeyDatesSection, LoanQuotesSection } from '@/components/acquisitions/lifecycle-sections'
 import { DealContactModal } from '@/components/acquisitions/deal-contact-modal'
 import { CONTACT_LITE_SELECT, contactLabel, type ContactLite } from '@/lib/acquisitions/contacts'
 import {
@@ -185,6 +190,7 @@ export default function DealPage() {
             {deal.pass_note && <span className="text-slate-500"> · {deal.pass_note}</span>}
           </div>
         )}
+        <div className="mt-3"><HandoffBanner deal={deal} onDone={fetchAll} /></div>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-3">
@@ -206,6 +212,8 @@ export default function DealPage() {
                 onSave={v => void patch({ owner_id: v || null })} />
             </Row>
           </section>
+
+          <KeyDatesSection deal={deal} patch={patch} />
 
           <section className="card p-4 space-y-2.5">
             <h2 className="text-sm font-semibold text-slate-900">Facts</h2>
@@ -279,6 +287,9 @@ export default function DealPage() {
 
         {/* Right two columns: activity, bids, notes, history */}
         <div className="lg:col-span-2 space-y-5">
+          <UnderwritingSection deal={deal} userId={userId}
+            onCurrentChanged={coc => patch({ year2_coc: coc })} />
+
           <section className="card p-4">
             <div className="flex items-center justify-between mb-1">
               <h2 className="text-sm font-semibold text-slate-900">Activity</h2>
@@ -288,6 +299,7 @@ export default function DealPage() {
           </section>
 
           <PeopleSection people={onDeal} onAdd={() => setShowAddPerson(true)}
+            equityTarget={deal.equity_target ?? deal.equity_required}
             onChange={async () => {
               const { data } = await supabase.from('deal_contacts').select('*, crm_contacts(id, full_name, types, crm_organizations(name))').eq('deal_id', deal.id).order('created_at')
               setOnDeal((data ?? []) as unknown as PersonOnDeal[])
@@ -298,6 +310,12 @@ export default function DealPage() {
               const { data } = await supabase.from('deal_offers').select('*').eq('deal_id', deal.id).order('offer_date', { ascending: false })
               setOffers((data ?? []) as DealOffer[])
             }} />
+
+          <IcSection dealId={deal.id} userId={userId} stage={deal.stage} />
+
+          <LoanQuotesSection dealId={deal.id} contacts={contacts} userId={userId} />
+
+          <ChecklistSection deal={deal} people={people} userId={userId} />
 
           <section className="card p-4 space-y-2">
             <h2 className="text-sm font-semibold text-slate-900">Notes</h2>
@@ -349,8 +367,9 @@ export default function DealPage() {
 
 // Everyone on the deal besides the listing broker: equity partners and
 // investors with what they've put up, lenders, the seller, attorneys.
-function PeopleSection({ people, onAdd, onChange }: {
+function PeopleSection({ people, equityTarget, onAdd, onChange }: {
   people: PersonOnDeal[]
+  equityTarget: number | null
   onAdd: () => void
   onChange: () => Promise<void>
 }) {
@@ -378,7 +397,8 @@ function PeopleSection({ people, onAdd, onChange }: {
         <h2 className="text-sm font-semibold text-slate-900">People on this deal</h2>
         <button onClick={onAdd} className="text-xs text-blue-600 hover:underline flex items-center gap-1"><Plus size={12} />Add</button>
       </div>
-      {(committed > 0 || softCircled > 0) && (
+      <EquityProgress target={equityTarget} committed={committed} softCircled={softCircled} />
+      {!equityTarget && (committed > 0 || softCircled > 0) && (
         <p className="text-xs text-slate-500 mb-2">
           Equity committed or funded: <span className="font-medium text-slate-800">{formatCurrency(committed)}</span>
           {softCircled > 0 && <> · soft-circled: <span className="font-medium text-slate-800">{formatCurrency(softCircled)}</span></>}

@@ -5,8 +5,12 @@
 // automations can react to it.
 //
 //   fit     — every rule of at least one box passes
-//   near    — one box misses on price (within 15%) or units (within 5)
-//             and nothing else
+//   near    — one box misses on price (within 15%), units (within 5)
+//             or year 2 cash-on-cash (within 1 point), and nothing else
+//
+// Year 2 cash-on-cash is checked only once the deal has been
+// underwritten (deals.year2_coc); before that it doesn't hold the
+// deal back, since most listings arrive without the rent roll.
 //   miss    — no box comes close
 //   unknown — units or price not known yet (price is often unstated),
 //             and nothing known rules the deal out
@@ -20,6 +24,7 @@ export type ScreenableDeal = {
   state: string | null
   market: string | null
   town_population: number | null
+  year2_coc?: number | null
 }
 
 export type BuyBox = {
@@ -30,6 +35,7 @@ export type BuyBox = {
   min_units: number | null
   max_price_per_unit: number | null
   min_town_population: number | null
+  min_year2_coc?: number | null
   active: boolean
 }
 
@@ -66,6 +72,10 @@ export function screenDeal(deal: ScreenableDeal, boxes: BuyBox[]): ScreenResult 
       checks.push({ rule: 'population', ok, detail: deal.town_population == null ? 'Town population unknown'
         : `${deal.town_population.toLocaleString()} people (min ${box.min_town_population.toLocaleString()})` })
     }
+    if (box.min_year2_coc != null && deal.year2_coc != null) {
+      const ok = deal.year2_coc >= box.min_year2_coc
+      checks.push({ rule: 'coc', ok, detail: `${deal.year2_coc.toFixed(1)}% year 2 cash-on-cash (min ${box.min_year2_coc}%)` })
+    }
 
     const failed = checks.filter(c => c.ok === false)
     const unknown = checks.filter(c => c.ok === null)
@@ -84,5 +94,6 @@ export function screenDeal(deal: ScreenableDeal, boxes: BuyBox[]): ScreenResult 
 function isNear(rule: string, deal: ScreenableDeal, box: BuyBox, ppu: number | null): boolean {
   if (rule === 'price' && ppu != null && box.max_price_per_unit != null) return ppu <= box.max_price_per_unit * 1.15
   if (rule === 'units' && deal.units != null && box.min_units != null) return deal.units >= box.min_units - 5
+  if (rule === 'coc' && deal.year2_coc != null && box.min_year2_coc != null) return deal.year2_coc >= box.min_year2_coc - 1
   return false
 }
