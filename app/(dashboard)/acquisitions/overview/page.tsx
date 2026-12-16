@@ -116,8 +116,8 @@ export default function AcquisitionsOverviewPage() {
       near: r.filter(d => d.buy_box_fit === 'near').length,
       offers: r.filter(d => ['offer', 'under_contract', 'closed'].includes(d.stage)).length,
       contract: r.filter(d => ['under_contract', 'closed'].includes(d.stage)).length,
-      reasons: [...reasons.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5),
-      brokers: [...brokers.values()].sort((a, b) => b.n - a.n).slice(0, 5),
+      reasons: Array.from(reasons.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5),
+      brokers: Array.from(brokers.values()).sort((a, b) => b.n - a.n).slice(0, 5),
     }
   }, [deals])
 
