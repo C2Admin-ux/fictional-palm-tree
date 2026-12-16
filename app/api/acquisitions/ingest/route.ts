@@ -35,12 +35,26 @@ import { ACTIVITY_KINDS, CONTACT_TYPES, DEAL_SOURCES, type ContactType } from '@
 //     that deal, and blanks on the deal (price, units, broker, offers due)
 //     are filled from it. → { merged: true, deal_id, matched_on }
 //
+//   { type: 'scan', items: [ { external_id, direction: 'in'|'out',
+//       from_email, to_emails?: string[], subject?, snippet?,
+//       occurred_at? }, … ] }   (up to 50 items)
+//     → the Gmail CRM scan (docs/apps-script-gmail-crm.md). Each message is
+//       logged only against contacts already in the CRM: the sender for
+//       mail in, every CRM recipient for mail out. Unknown addresses are
+//       skipped, never added, so newsletters and vendors don't land in the
+//       CRM. When the subject names one of that contact's live deals, the
+//       activity is linked to the deal. Logging bumps last_contact_at, so
+//       reach-out cadence counts it as a touch.
+//       → { results: [{ external_id, logged: n } | { skipped } ] }
+//
 // Duplicate external_id → { duplicate: true, id } with status 200.
 // Writing a row fires the acq_events outbox (deal.created,
 // activity.logged), so downstream automations hook there, not here.
 
 const MAX_PAYLOAD_BYTES = 100 * 1024
 const MAX_BODY_CHARS = 20_000
+const MAX_SCAN_ITEMS = 50
+const MAX_SNIPPET_CHARS = 2_000
 
 type Admin = Awaited<ReturnType<typeof createAdminClient>>
 type Payload = Record<string, unknown>
@@ -68,6 +82,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 })
     }
     if (!isCronRequest(req) && !isValidCronToken(p?.token)) return unauthorized()
+
+    if (p.type === 'scan') {
+      const items = Array.isArray(p.items) ? p.items.slice(0, MAX_SCAN_ITEMS) : null
+      if (!items) return NextResponse.json({ error: 'items must be an array' }, { status: 400 })
+      const admin = await createAdminClient()
+      const results = []
+      for (const it of items) results.push(await scanItem(admin, (it ?? {}) as Payload))
+      return NextResponse.json({ success: true, results })
+    }
 
     const externalId = str(p.external_id, 200)
     if (!externalId) return NextResponse.json({ error: 'external_id is required' }, { status: 400 })
@@ -237,4 +260,68 @@ async function ingestListing(admin: Admin, p: Payload, externalId: string) {
   if (error || !data) throw new Error(`deal insert failed: ${error?.message}`)
   await admin.from('deal_sources').insert({ deal_id: data.id, ...sourceRow })
   return NextResponse.json({ success: true, deal_id: data.id, buy_box_fit: data.buy_box_fit, broker_id: brokerId })
+}
+
+// ── Gmail CRM scan ────────────────────────────────────────────
+
+const LIVE_DEAL_STAGES = ['new', 'screening', 'underwriting', 'offer', 'under_contract'] as const
+
+/** CRM contacts for these addresses; unknown addresses are left out. */
+async function knownContacts(admin: Admin, emails: string[]): Promise<{ id: string; email: string }[]> {
+  const want = Array.from(new Set(emails.map(e => e.toLowerCase()).filter(isEmail))).slice(0, 25)
+  const out: { id: string; email: string }[] = []
+  for (const e of want) {
+    const { data } = await admin.from('crm_contacts').select('id, email').ilike('email', likeExact(e)).limit(1)
+    if (data?.[0]) out.push({ id: data[0].id, email: e })
+  }
+  return out
+}
+
+/** The one live deal of this contact whose name the subject mentions, if any. */
+async function dealFromSubject(admin: Admin, contactId: string, subject: string | null): Promise<string | null> {
+  if (!subject) return null
+  const [asBroker, onDeal] = await Promise.all([
+    admin.from('deals').select('id, name').eq('broker_id', contactId).in('stage', LIVE_DEAL_STAGES as unknown as string[]),
+    admin.from('deal_contacts').select('deals(id, name, stage)').eq('contact_id', contactId),
+  ])
+  const deals = new Map<string, string>()
+  for (const d of asBroker.data ?? []) deals.set(d.id, d.name)
+  for (const row of (onDeal.data ?? []) as unknown as { deals: { id: string; name: string; stage: string } | null }[]) {
+    if (row.deals && (LIVE_DEAL_STAGES as readonly string[]).includes(row.deals.stage)) deals.set(row.deals.id, row.deals.name)
+  }
+  const subj = subject.toLowerCase()
+  const hits = Array.from(deals.entries()).filter(([, name]) => name.trim().length >= 4 && subj.includes(name.trim().toLowerCase()))
+  return hits.length === 1 ? hits[0][0] : null
+}
+
+async function scanItem(admin: Admin, p: Payload): Promise<Record<string, unknown>> {
+  const externalId = str(p.external_id, 200)
+  if (!externalId) return { skipped: 'no external_id' }
+  const { data: dup } = await admin.from('crm_activities').select('id').eq('external_id', externalId).maybeSingle()
+  if (dup) return { external_id: externalId, duplicate: true }
+
+  const direction: 'in' | 'out' = p.direction === 'out' ? 'out' : 'in'
+  const to = Array.isArray(p.to_emails) ? p.to_emails.filter((x): x is string => typeof x === 'string') : []
+  const from = str(p.from_email, 320)
+  const contacts = await knownContacts(admin, direction === 'in' ? (from ? [from] : []) : to)
+  if (!contacts.length) return { external_id: externalId, skipped: 'no CRM contact' }
+
+  const occurredMs = typeof p.occurred_at === 'string' ? Date.parse(p.occurred_at) : NaN
+  const occurredAt = Number.isNaN(occurredMs) ? new Date().toISOString() : new Date(occurredMs).toISOString()
+  const subject = str(p.subject, 500)
+  const snippet = typeof p.snippet === 'string' ? p.snippet.slice(0, MAX_SNIPPET_CHARS) : null
+
+  let logged = 0
+  for (let i = 0; i < contacts.length; i++) {
+    const c = contacts[i]
+    // One row per contact; the first keeps the Gmail id so re-runs dedupe.
+    const ext = i === 0 ? externalId : `${externalId}:${c.id}`
+    const { error } = await admin.from('crm_activities').insert({
+      external_id: ext, contact_id: c.id, deal_id: await dealFromSubject(admin, c.id, subject),
+      kind: 'email', direction, subject, body: snippet, occurred_at: occurredAt, source: 'gmail',
+    })
+    if (!error) logged++
+    else if (error.code !== '23505') throw new Error(`scan insert failed: ${error.message}`)
+  }
+  return { external_id: externalId, logged }
 }
