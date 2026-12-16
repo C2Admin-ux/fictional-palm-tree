@@ -156,3 +156,61 @@ export function defaultRoleFor(types: readonly string[]): DealContactRole {
 export function labelOf<T extends { value: string; label: string }>(list: readonly T[], v: string | null | undefined): string {
   return list.find(o => o.value === v)?.label ?? (v ?? '—')
 }
+
+// ── Life cycle (0032) ────────────────────────────────────────
+export const UW_KINDS = [
+  { value: 'quick',  label: 'Quick screen' },
+  { value: 'full',   label: 'Full model' },
+  { value: 'ic',     label: 'IC case' },
+  { value: 'broker', label: 'Broker pro forma' },
+] as const
+export type UwKind = typeof UW_KINDS[number]['value']
+
+export const IC_DECISIONS = [
+  { value: 'approved',                 label: 'Approved' },
+  { value: 'approved_with_conditions', label: 'Approved with conditions' },
+  { value: 'revise',                   label: 'Revise and come back' },
+  { value: 'declined',                 label: 'Declined' },
+] as const
+export type IcDecision = typeof IC_DECISIONS[number]['value']
+
+export const LOAN_TYPES = [
+  { value: 'agency',       label: 'Agency' },
+  { value: 'bank',         label: 'Bank' },
+  { value: 'credit_union', label: 'Credit union' },
+  { value: 'life_co',      label: 'Life company' },
+  { value: 'debt_fund',    label: 'Debt fund' },
+  { value: 'bridge',       label: 'Bridge' },
+  { value: 'seller',       label: 'Seller financing' },
+  { value: 'other',        label: 'Other' },
+] as const
+export type LoanType = typeof LOAN_TYPES[number]['value']
+
+export const LOAN_STATUSES = [
+  { value: 'indicative', label: 'Indicative' },
+  { value: 'term_sheet', label: 'Term sheet' },
+  { value: 'selected',   label: 'Selected' },
+  { value: 'declined',   label: 'Declined' },
+] as const
+export type LoanStatus = typeof LOAN_STATUSES[number]['value']
+
+export const CHECKLIST_CATEGORIES = [
+  { value: 'legal',     label: 'Contract and legal' },
+  { value: 'dd',        label: 'Due diligence' },
+  { value: 'financing', label: 'Financing' },
+  { value: 'equity',    label: 'Equity' },
+  { value: 'closing',   label: 'Closing' },
+  { value: 'handoff',   label: 'Hand-off to asset management' },
+  { value: 'other',     label: 'Other' },
+] as const
+export type ChecklistCategory = typeof CHECKLIST_CATEGORIES[number]['value']
+
+/** Key dates on a deal, in the order they usually fall. */
+export const KEY_DATES = [
+  { key: 'psa_date',           label: 'PSA signed' },
+  { key: 'dd_end_date',        label: 'Due diligence ends' },
+  { key: 'hard_date',          label: 'Earnest money hard' },
+  { key: 'financing_deadline', label: 'Financing contingency' },
+  { key: 'closing_date',       label: 'Closing' },
+] as const
+export type KeyDateField = typeof KEY_DATES[number]['key']
