@@ -29,7 +29,8 @@ type CapitalRow = { deal_id: string; commitment: number | null; commitment_statu
 
 type Deadline = { key: string; date: string; dealId: string; dealName: string; what: string; kind: 'contract' | 'offer' | 'step' | 'checklist' }
 
-const DEAL_COLS = 'id, name, stage, units, asking_price, buy_box_fit, year2_coc, created_at, pass_reason, next_step, next_step_date, offers_due_date, equity_target, equity_required, psa_date, dd_end_date, hard_date, financing_deadline, closing_date, broker_id, broker:crm_contacts!deals_broker_id_fkey(id, full_name)'
+// A long column list makes the typed select parser recurse too deep; '*' keeps it simple.
+const DEAL_COLS = '*, broker:crm_contacts!deals_broker_id_fkey(id, full_name)'
 
 export default function AcquisitionsOverviewPage() {
   const supabase = useMemo(() => createClient(), [])
