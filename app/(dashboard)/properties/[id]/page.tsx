@@ -17,6 +17,7 @@ import { UNSETTLED_DISPOSITIONS } from '@/lib/inspections/dispositions'
 import TasksTab from './tasks-tab'
 import { CallsOverviewCard, CallsTab, loadPropertyCalls } from './calls-section'
 import { StatusBadge } from '@/components/ui/badge'
+import { AccessCodesCard } from './access-codes'
 
 export const dynamic = 'force-dynamic'
 
@@ -62,6 +63,12 @@ export default async function PropertyPage({
   if (!property) notFound()
   const prop = property as any
   const propertyCalls = await loadPropertyCalls(params.id)
+  // Access codes are partner-only (0032). The card is rendered only for
+  // partners; the database returns nothing to anyone else regardless.
+  const { data: viewerRole } = tab === 'overview'
+    ? await supabase.rpc('current_user_role')
+    : { data: null }
+  const isPartner = viewerRole === 'partner'
 
   const [
     taskCountRes,
@@ -365,6 +372,8 @@ export default async function PropertyPage({
                   </div>
                 )}
               </div>
+
+              {isPartner && <AccessCodesCard propertyId={params.id} />}
 
               {latestMetric && (
                 <div className="card p-4">
