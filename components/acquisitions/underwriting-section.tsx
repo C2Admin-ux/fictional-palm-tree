@@ -16,7 +16,8 @@ import { toast } from '@/components/ui/toast'
 import { loadBuyBoxes, loadUwDefaults, hurdleFrom, parseMoney } from '@/lib/acquisitions/data'
 import { FALLBACK_UW_DEFAULTS, missingInputs, runQuickUw, type UwDefaults, type UwInputs, type UwOutputs } from '@/lib/acquisitions/underwriting'
 import { UW_KINDS, labelOf, type UwKind } from '@/lib/acquisitions/vocab'
-import { Calculator, ExternalLink, FileSpreadsheet, Star, Trash2 } from 'lucide-react'
+import { Calculator, ExternalLink, FileSpreadsheet, FileUp, Loader2, Star, Trash2 } from 'lucide-react'
+import { extractDeal } from '@/lib/acquisitions/extract'
 
 type DealBasics = { id: string; name: string; units: number | null; asking_price: number | null }
 
@@ -203,7 +204,7 @@ function fromForm(f: FormState): UwInputs | null {
   }
 }
 
-function QuickUwModal({ deal, defaults, hurdle, userId, previous, onClose, onSaved }: {
+export function QuickUwModal({ deal, defaults, hurdle, userId, previous, onClose, onSaved }: {
   deal: DealBasics
   defaults: UwDefaults
   hurdle: number
@@ -221,6 +222,31 @@ function QuickUwModal({ deal, defaults, hurdle, userId, previous, onClose, onSav
   const [notes, setNotes] = useState('')
   const [showAssumptions, setShowAssumptions] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [reading, setReading] = useState(false)
+  const [readNote, setReadNote] = useState('')
+
+  // Fill price, units, rent and expenses from an OM, rent roll summary or T12.
+  async function fillFrom(file: File) {
+    setReading(true)
+    const res = await extractDeal({ file })
+    setReading(false)
+    if (res.error || !res.facts) { toast(res.error ?? 'Could not read that', { tone: 'error' }); return }
+    const f = res.facts
+    const units = f.units ?? (form.units ? Number(form.units) : null)
+    setForm(prev => ({
+      ...prev,
+      purchase_price: prev.purchase_price || (f.asking_price != null ? String(f.asking_price) : ''),
+      units: prev.units || (f.units != null ? String(f.units) : ''),
+      avg_rent: f.avg_rent != null ? String(Math.round(f.avg_rent)) : prev.avg_rent,
+      opex_annual: f.opex_annual != null ? String(Math.round(f.opex_annual)) : prev.opex_annual,
+      other_income_per_unit: f.other_income_annual != null && units ? String(Math.round(f.other_income_annual / units / 12)) : prev.other_income_per_unit,
+    }))
+    const bits = [
+      f.avg_rent != null && 'in-place rent', f.opex_annual != null && 'T12 expenses', f.other_income_annual != null && 'other income',
+    ].filter(Boolean)
+    setReadNote(bits.length ? `Filled ${bits.join(', ')} from ${file.name}. Check them against the document.` : `Nothing usable in ${file.name}; enter the numbers by hand.`)
+    if (!notes) setNotes(`From ${file.name}`)
+  }
 
   const inputs = fromForm(form)
   const out: UwOutputs | null = inputs ? runQuickUw(inputs, hurdle) : null
@@ -250,6 +276,13 @@ function QuickUwModal({ deal, defaults, hurdle, userId, previous, onClose, onSav
     <Modal title={`Quick underwrite: ${deal.name}`} onClose={onClose} maxWidth="3xl">
       <div className="p-6 grid gap-6 md:grid-cols-2">
         <div className="space-y-3">
+          <label className="btn-secondary w-fit cursor-pointer">
+            {reading ? <Loader2 size={14} className="animate-spin" /> : <FileUp size={14} />}
+            {reading ? 'Reading…' : 'Fill from OM or T12 (PDF)'}
+            <input type="file" accept="application/pdf" className="hidden" disabled={reading}
+              onChange={e => { const f = e.target.files?.[0]; if (f) void fillFrom(f); e.target.value = '' }} />
+          </label>
+          {readNote && <p className="text-xs text-slate-500">{readNote}</p>}
           <Field label="Purchase price" value={form.purchase_price} onChange={set('purchase_price')} placeholder="e.g. 3.6M" />
           <Field label="Units" value={form.units} onChange={set('units')} inputMode="numeric" />
           <Field label="Average in-place rent per unit per month" value={form.avg_rent} onChange={set('avg_rent')} placeholder="e.g. 1,100" />

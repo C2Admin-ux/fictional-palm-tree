@@ -4,7 +4,8 @@
 // set of rules; a deal fits if it passes every rule of any active box.
 // Saving here re-screens the live deals so the board stays current.
 // Below the boxes: the default assumptions the quick-underwriting
-// calculator starts from (vacancy, expenses, loan terms).
+// calculator starts from (vacancy, expenses, loan terms), and the
+// standard LOI terms every new offer starts from.
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
@@ -17,6 +18,7 @@ import { toast } from '@/components/ui/toast'
 import { LIVE_STAGES } from '@/lib/acquisitions/vocab'
 import { loadBuyBoxes, loadUwDefaults, parseIntOrNull, parseMoney, screenFields } from '@/lib/acquisitions/data'
 import type { UwDefaults } from '@/lib/acquisitions/underwriting'
+import { loadLoiDefaults, type LoiDefaults } from '@/lib/acquisitions/loi'
 import type { Json } from '@/lib/supabase/types'
 import { Plus, RefreshCw, Trash2 } from 'lucide-react'
 
@@ -29,6 +31,7 @@ export default function BuyBoxPage() {
   const [schemaGap, setSchemaGap] = useState<{ code?: string | null; message?: string | null } | null>(null)
   const [rescreening, setRescreening] = useState(false)
   const [uw, setUw] = useState<UwDefaults | null>(null)
+  const [loi, setLoi] = useState<LoiDefaults | null>(null)
 
   const fetchAll = useCallback(async () => {
     const { data, error } = await supabase.from('acq_buy_boxes').select('*').order('created_at')
@@ -39,6 +42,7 @@ export default function BuyBoxPage() {
     }
     setBoxes((data ?? []) as AcqBuyBox[])
     setUw(await loadUwDefaults(supabase))
+    setLoi(await loadLoiDefaults(supabase))
     setLoading(false)
   }, [supabase])
 
@@ -77,6 +81,20 @@ export default function BuyBoxPage() {
     const { error } = await supabase.from('acq_settings').upsert({ key: 'uw_defaults', value: next as unknown as Json })
     if (error) { toast('Could not save', { tone: 'error' }); return }
     setUw(next)
+  }
+
+  async function saveLoi(key: keyof LoiDefaults, raw: string) {
+    if (!loi) return
+    let v: string | number = raw.trim()
+    if (typeof loi[key] === 'number') {
+      const n = Number(raw.replace(/[$,%\s]/g, ''))
+      if (!raw.trim() || !Number.isFinite(n) || n < 0) { toast('Use a number', { tone: 'error' }); return }
+      v = n
+    }
+    const next = { ...loi, [key]: v }
+    const { error } = await supabase.from('acq_settings').upsert({ key: 'loi_defaults', value: next as unknown as Json })
+    if (error) { toast('Could not save', { tone: 'error' }); return }
+    setLoi(next)
   }
 
   async function add() {
@@ -176,9 +194,37 @@ export default function BuyBoxPage() {
           ))}
         </section>
       )}
+
+      {loi && (
+        <section className="card p-4 space-y-2.5">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">LOI defaults</h2>
+            <p className="text-xs text-slate-500 mt-0.5">Every new LOI starts from these. The offer price starts at our max price at the hurdle, never above the ask.</p>
+          </div>
+          {LOI_FIELDS.map(f => (
+            <Row key={f.key} label={f.label}>
+              <InlineText value={typeof loi[f.key] === 'number' ? `${f.prefix ?? ''}${(loi[f.key] as number).toLocaleString()}${f.suffix ?? ''}` : (loi[f.key] as string)}
+                placeholder={f.placeholder} multiline={f.key === 'extra_terms'} onSave={v => void saveLoi(f.key, v)} />
+            </Row>
+          ))}
+        </section>
+      )}
     </div>
   )
 }
+
+const LOI_FIELDS: { key: keyof LoiDefaults; label: string; prefix?: string; suffix?: string; placeholder?: string }[] = [
+  { key: 'buyer_entity', label: 'Buyer' },
+  { key: 'signer_name', label: 'Signer', placeholder: 'Who signs' },
+  { key: 'signer_title', label: 'Signer title' },
+  { key: 'earnest_money_pct', label: 'Earnest money', suffix: '% of price' },
+  { key: 'dd_days', label: 'Due diligence', suffix: ' days' },
+  { key: 'financing_days', label: 'Financing', suffix: ' days (0 for none)' },
+  { key: 'close_days', label: 'Close', suffix: ' days after DD' },
+  { key: 'response_days', label: 'Seller response', suffix: ' days' },
+  { key: 'price_round_to', label: 'Round price down to', prefix: '$' },
+  { key: 'extra_terms', label: 'Other terms', placeholder: 'One per line' },
+]
 
 const UW_FIELDS: { key: keyof UwDefaults; label: string; prefix?: string; suffix?: string }[] = [
   { key: 'vacancy_pct', label: 'Vacancy and credit loss', suffix: '%' },

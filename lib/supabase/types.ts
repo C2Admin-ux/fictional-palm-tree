@@ -301,10 +301,12 @@ export type Database = {
           psa_date: string | null; dd_end_date: string | null; financing_deadline: string | null
           hard_date: string | null; closing_date: string | null; earnest_money: number | null; closed_price: number | null
           thesis: string | null; business_plan: string | null; risks: string | null; hold_years: number | null
+          max_price: number | null; first_seen_at: string | null; looked_at: string | null; watch_until: string | null
+          address_key: string | null
           created_by: string | null; created_at: string; updated_at: string
         }
-        Insert: Partial<Omit<Database['public']['Tables']['deals']['Row'], 'price_per_unit'>> & { name: string }
-        Update: Partial<Omit<Database['public']['Tables']['deals']['Row'], 'price_per_unit'>>
+        Insert: Partial<Omit<Database['public']['Tables']['deals']['Row'], 'price_per_unit' | 'address_key'>> & { name: string }
+        Update: Partial<Omit<Database['public']['Tables']['deals']['Row'], 'price_per_unit' | 'address_key'>>
         Relationships: [
           { foreignKeyName: 'deals_broker_id_fkey'; columns: ['broker_id']; isOneToOne: false; referencedRelation: 'crm_contacts'; referencedColumns: ['id'] },
           { foreignKeyName: 'deals_property_id_fkey'; columns: ['property_id']; isOneToOne: false; referencedRelation: 'properties'; referencedColumns: ['id'] },
@@ -378,6 +380,7 @@ export type Database = {
           id: string; deal_id: string; offer_date: string; price: number
           earnest_money: number | null; dd_days: number | null; close_days: number | null; terms: string | null
           status: 'draft' | 'sent' | 'countered' | 'accepted' | 'rejected' | 'withdrawn'
+          loi_terms: Json; sent_at: string | null
           notes: string | null; created_by: string | null; created_at: string; updated_at: string
         }
         Insert: Partial<Database['public']['Tables']['deal_offers']['Row']> & { deal_id: string; price: number }
@@ -494,6 +497,21 @@ export type Database = {
         Update: Partial<Database['public']['Tables']['deal_comps']['Row']>
         Relationships: [{ foreignKeyName: 'deal_comps_deal_id_fkey'; columns: ['deal_id']; isOneToOne: false; referencedRelation: 'deals'; referencedColumns: ['id'] }]
       }
+      deal_sources: {
+        Row: {
+          id: string; deal_id: string
+          source: 'broker_listing' | 'off_market' | 'digest' | 'hud_list' | 'inbound' | 'referral' | 'other'
+          broker_id: string | null; received_at: string; subject: string | null; listing_url: string | null
+          asking_price: number | null; external_id: string | null; notes: string | null
+          created_by: string | null; created_at: string
+        }
+        Insert: Partial<Database['public']['Tables']['deal_sources']['Row']> & { deal_id: string }
+        Update: Partial<Database['public']['Tables']['deal_sources']['Row']>
+        Relationships: [
+          { foreignKeyName: 'deal_sources_deal_id_fkey'; columns: ['deal_id']; isOneToOne: false; referencedRelation: 'deals'; referencedColumns: ['id'] },
+          { foreignKeyName: 'deal_sources_broker_id_fkey'; columns: ['broker_id']; isOneToOne: false; referencedRelation: 'crm_contacts'; referencedColumns: ['id'] },
+        ]
+      }
       property_codes: {
         // Access codes (0032). The code itself lives in Supabase Vault and is
         // never selectable; read it only through reveal_property_code. Rows
@@ -519,6 +537,7 @@ export type Database = {
       archive_property: { Args: { p_property_id: string; p_reason?: string | null }; Returns: Record<string, unknown> }
       unarchive_property: { Args: { p_property_id: string; p_status?: string }; Returns: Record<string, unknown> }
       acq_hand_off_deal: { Args: { p_deal_id: string }; Returns: string }
+      acq_find_deals: { Args: { p_address: string | null; p_city: string | null; p_name: string | null }; Returns: { id: string; name: string; stage: string; city: string | null; units: number | null; asking_price: number | null; matched_on: 'address' | 'name' }[] }
       add_property_code: { Args: { p_property_id: string; p_code_type: string; p_location: string; p_code: string; p_notes?: string | null; p_code_changed_on?: string | null }; Returns: string }
       update_property_code: { Args: { p_id: string; p_code_type: string; p_location: string; p_notes: string | null; p_code_changed_on: string | null; p_new_code?: string | null }; Returns: undefined }
       reveal_property_code: { Args: { p_id: string }; Returns: string }
@@ -579,3 +598,4 @@ export type DealLoanQuote = Database['public']['Tables']['deal_loan_quotes']['Ro
 export type DealChecklistItem = Database['public']['Tables']['deal_checklist_items']['Row']
 export type DealDocument = Database['public']['Tables']['deal_documents']['Row']
 export type DealComp = Database['public']['Tables']['deal_comps']['Row']
+export type DealSourceRow = Database['public']['Tables']['deal_sources']['Row']

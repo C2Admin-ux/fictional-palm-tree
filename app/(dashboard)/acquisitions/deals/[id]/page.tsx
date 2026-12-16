@@ -35,7 +35,8 @@ import {
 } from '@/lib/acquisitions/vocab'
 import { SCREEN_INPUTS, loadBuyBoxes, parseIntOrNull, parseMoney, screenFields } from '@/lib/acquisitions/data'
 import type { ScreenResult } from '@/lib/acquisitions/screen'
-import { ArrowLeft, ExternalLink, FileText, MessageSquarePlus, Plus, Trash2, XCircle, RotateCcw, Check, X, CircleHelp } from 'lucide-react'
+import { DealSourcesSection } from '@/components/acquisitions/deal-sources'
+import { ArrowLeft, ExternalLink, FileSignature, FileText, MessageSquarePlus, Plus, Trash2, XCircle, RotateCcw, Check, X, CircleHelp } from 'lucide-react'
 
 type DealWithBroker = Deal & {
   broker: (Pick<CrmContact, 'id' | 'full_name' | 'email' | 'phone'> & { crm_organizations: { name: string } | null }) | null
@@ -176,6 +177,7 @@ export default function DealPage() {
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <Link href={`/acquisitions/deals/${deal.id}/memo`} className="btn-secondary"><FileText size={14} />IC memo</Link>
+            <Link href={`/acquisitions/deals/${deal.id}/loi`} className="btn-secondary"><FileSignature size={14} />LOI</Link>
             <button onClick={() => setShowLog(true)} className="btn-secondary"><MessageSquarePlus size={14} />Log activity</button>
             {live ? (
               <button onClick={() => setShowPass('passed')} className="btn-secondary"><XCircle size={14} />Pass</button>
@@ -229,6 +231,12 @@ export default function DealPage() {
                 onSave={v => { const n = money(v); if (n !== undefined) void patch({ asking_price: n }) }} />
             </Row>
             <Row label="Price per door"><span className="text-sm text-slate-700">{deal.price_per_unit ? formatCurrency(deal.price_per_unit) : '—'}</span></Row>
+            <Row label="Our max price">
+              <span className="text-sm text-slate-700" title="Highest price that meets the year 2 hurdle, from the current underwriting">
+                {deal.max_price ? formatCurrency(deal.max_price) : <span className="text-slate-400">Run an underwrite</span>}
+                {deal.max_price && deal.asking_price ? <span className="text-xs text-slate-500"> · {Math.round(deal.max_price / deal.asking_price * 100)}% of ask</span> : null}
+              </span>
+            </Row>
             <Row label="Year built"><InlineText value={deal.year_built?.toString()} onSave={v => void patch({ year_built: parseIntOrNull(v) })} /></Row>
             <Row label="Town population">
               <InlineText value={deal.town_population?.toLocaleString()} onSave={v => void patch({ town_population: parseIntOrNull(v) })} />
@@ -263,6 +271,8 @@ export default function DealPage() {
               </div>
             )}
           </section>
+
+          <DealSourcesSection dealId={deal.id} />
 
           <section className="card p-4 space-y-2">
             <div className="flex items-center justify-between">
@@ -549,7 +559,12 @@ function OffersSection({ dealId, offers, userId, onChange }: {
     <section className="card p-4">
       <div className="flex items-center justify-between mb-2">
         <h2 className="text-sm font-semibold text-slate-900">Bid log</h2>
-        {!adding && <button onClick={() => setAdding(true)} className="text-xs text-blue-600 hover:underline flex items-center gap-1"><Plus size={12} />Add offer</button>}
+        {!adding && (
+          <div className="flex items-center gap-3">
+            <Link href={`/acquisitions/deals/${dealId}/loi`} className="text-xs text-blue-600 hover:underline flex items-center gap-1"><FileSignature size={12} />{offers.some(o => o.status === 'draft') ? 'Open LOI' : 'Draft LOI'}</Link>
+            <button onClick={() => setAdding(true)} className="text-xs text-blue-600 hover:underline flex items-center gap-1"><Plus size={12} />Add offer</button>
+          </div>
+        )}
       </div>
       {offers.length === 0 && !adding && <p className="text-sm text-slate-400">No offers yet.</p>}
       {offers.length > 0 && (

@@ -15,6 +15,7 @@ import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { SchemaGapNotice } from '@/components/ui/schema-gap-notice'
 import { isSchemaGapError } from '@/lib/supabase/schema-errors'
 import { FitBadge, StageBadge } from '@/components/acquisitions/badges'
+import { InboxStrip } from '@/components/acquisitions/inbox-strip'
 import { DEAL_STAGES, KEY_DATES, LIVE_STAGES, PASS_REASONS, labelOf, type DealStage } from '@/lib/acquisitions/vocab'
 import { AlertTriangle, CalendarClock, PiggyBank } from 'lucide-react'
 
@@ -151,6 +152,8 @@ export default function AcquisitionsOverviewPage() {
           {overdue > 0 && <span className="text-red-600"> · {overdue} overdue</span>}
         </p>
       </div>
+
+      <InboxStrip />
 
       {/* Pipeline by stage */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
