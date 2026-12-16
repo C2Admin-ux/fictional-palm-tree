@@ -466,6 +466,21 @@ export type Database = {
         Update: Partial<Database['public']['Tables']['acq_events']['Row']>
         Relationships: []
       }
+      property_codes: {
+        // Access codes (0032). The code itself lives in Supabase Vault and is
+        // never selectable; read it only through reveal_property_code. Rows
+        // are written only through the *_property_code functions.
+        Row: { id: string; property_id: string; code_type: string; location: string; notes: string | null; code_changed_on: string | null; created_at: string; created_by: string | null; updated_at: string; updated_by: string | null }
+        Insert: never
+        Update: never
+        Relationships: [{ foreignKeyName: 'property_codes_property_id_fkey'; columns: ['property_id']; isOneToOne: false; referencedRelation: 'properties'; referencedColumns: ['id'] }]
+      }
+      property_code_access_log: {
+        Row: { id: number; code_id: string; property_id: string; code_label: string; action: string; actor: string | null; at: string }
+        Insert: never
+        Update: never
+        Relationships: [{ foreignKeyName: 'property_code_access_log_property_id_fkey'; columns: ['property_id']; isOneToOne: false; referencedRelation: 'properties'; referencedColumns: ['id'] }]
+      }
     }
     Views: {
       insurance_claims_view: { Row: Database['public']['Tables']['insurance_claims']['Row'] & { outstanding_balance: number | null; days_open: number | null }; Relationships: [] }
@@ -476,6 +491,10 @@ export type Database = {
       archive_property: { Args: { p_property_id: string; p_reason?: string | null }; Returns: Record<string, unknown> }
       unarchive_property: { Args: { p_property_id: string; p_status?: string }; Returns: Record<string, unknown> }
       acq_hand_off_deal: { Args: { p_deal_id: string }; Returns: string }
+      add_property_code: { Args: { p_property_id: string; p_code_type: string; p_location: string; p_code: string; p_notes?: string | null; p_code_changed_on?: string | null }; Returns: string }
+      update_property_code: { Args: { p_id: string; p_code_type: string; p_location: string; p_notes: string | null; p_code_changed_on: string | null; p_new_code?: string | null }; Returns: undefined }
+      reveal_property_code: { Args: { p_id: string }; Returns: string }
+      delete_property_code: { Args: { p_id: string }; Returns: undefined }
       search_calls: { Args: { q: string; p_series?: string | null; lim?: number }; Returns: { call_id: string; series_id: string | null; title: string; call_date: string; rank: number; snippet: string }[] }
     }
     Enums: Record<never, never>

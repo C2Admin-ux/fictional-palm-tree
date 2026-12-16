@@ -157,7 +157,7 @@ export function labelOf<T extends { value: string; label: string }>(list: readon
   return list.find(o => o.value === v)?.label ?? (v ?? '—')
 }
 
-// ── Life cycle (0032) ────────────────────────────────────────
+// ── Life cycle (0033) ────────────────────────────────────────
 export const UW_KINDS = [
   { value: 'quick',  label: 'Quick screen' },
   { value: 'full',   label: 'Full model' },

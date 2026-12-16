@@ -124,7 +124,7 @@ export default function AcquisitionsOverviewPage() {
   if (loading) return <div className="p-6 text-sm text-slate-400">Loading…</div>
   if (schemaGap) return (
     <div className="p-6 max-w-3xl mx-auto">
-      <SchemaGapNotice error={schemaGap} detail="The Acquisitions overview needs migrations 0031 and 0032. Nothing has been lost." />
+      <SchemaGapNotice error={schemaGap} detail="The Acquisitions overview needs migrations 0031 and 0033. Nothing has been lost." />
     </div>
   )
 
