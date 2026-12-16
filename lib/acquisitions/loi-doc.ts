@@ -132,7 +132,7 @@ export function loiParagraphs(x: LoiDocInput): Para[] {
       `Notwithstanding the foregoing, Purchaser shall have the one time right to extend (The “Extension”) the Closing Date for a period of not more than ${days(tm.extension_days)} days by delivering written notice to the Seller not less than seven (7) days prior to the then-scheduled Closing Date and simultaneously delivering to Escrow Agent an additional deposit of ${usd(extDeposit)} (which such amount shall be added to, and become part of, the Deposit for all purposes hereunder).`))
   }
   for (const block of tm.extra_terms.split(/\n\s*\n|\n/).map(s => s.trim()).filter(Boolean)) {
-    const m = block.match(/^([^:.]{2,60})[:.]\s+(.+)$/s)
+    const m = block.match(/^([^:.]{2,60})[:.]\s+([\s\S]+)$/)
     out.push(m ? section(m[1].trim(), m[2].trim()) : P(t(block)))
   }
   out.push(section('Commissions',
