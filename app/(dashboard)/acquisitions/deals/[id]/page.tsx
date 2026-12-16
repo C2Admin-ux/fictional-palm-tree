@@ -25,7 +25,8 @@ import { FitBadge, StageBadge } from '@/components/acquisitions/badges'
 import { ActivityTimeline, ACTIVITY_SELECT, type ActivityRow } from '@/components/acquisitions/activity-timeline'
 import { LogActivityModal } from '@/components/acquisitions/log-activity-modal'
 import { UnderwritingSection } from '@/components/acquisitions/underwriting-section'
-import { ChecklistSection, EquityProgress, HandoffBanner, IcSection, KeyDatesSection, LoanQuotesSection } from '@/components/acquisitions/lifecycle-sections'
+import { EquityProgress, HandoffBanner, IcSection, KeyDatesSection, LoanQuotesSection } from '@/components/acquisitions/lifecycle-sections'
+import { PathToCloseSection } from '@/components/acquisitions/path-to-close'
 import { DealContactModal } from '@/components/acquisitions/deal-contact-modal'
 import { CompsSection, DocumentsSection, InvestmentCaseSection } from '@/components/acquisitions/deal-room'
 import { CONTACT_LITE_SELECT, contactLabel, type ContactLite } from '@/lib/acquisitions/contacts'
@@ -149,6 +150,7 @@ export default function DealPage() {
   )
 
   const live = LIVE_STAGES.includes(deal.stage)
+  const closingFirst = deal.stage === 'under_contract' || deal.stage === 'closed'
   const screen = deal.screen as unknown as ScreenResult | null
   const money = (v: string) => {
     const n = parseMoney(v)
@@ -299,6 +301,9 @@ export default function DealPage() {
 
         {/* Right two columns: activity, bids, notes, history */}
         <div className="lg:col-span-2 space-y-5">
+          {/* Under contract or closed: the path to close leads. */}
+          {closingFirst && <PathToCloseSection deal={deal} people={people} onDeal={onDeal} offers={offers} userId={userId} onAddPerson={() => setShowAddPerson(true)} />}
+
           <UnderwritingSection deal={deal} userId={userId}
             onCurrentChanged={coc => patch({ year2_coc: coc })} />
 
@@ -333,7 +338,7 @@ export default function DealPage() {
 
           <LoanQuotesSection dealId={deal.id} contacts={contacts} userId={userId} />
 
-          <ChecklistSection deal={deal} people={people} userId={userId} />
+          {!closingFirst && <PathToCloseSection deal={deal} people={people} onDeal={onDeal} offers={offers} userId={userId} onAddPerson={() => setShowAddPerson(true)} />}
 
           <section className="card p-4 space-y-2">
             <h2 className="text-sm font-semibold text-slate-900">Notes</h2>
