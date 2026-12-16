@@ -70,7 +70,7 @@ export default function ContactPage() {
     setAllDeals((dRes.data ?? []) as Pick<Deal, 'id' | 'name'>[])
     setActivity((aRes.data ?? []) as unknown as ActivityRow[])
     setPeople((pRes.data ?? []) as Pick<UserProfile, 'id' | 'full_name'>[])
-    setMarkets(Array.from(new Set((mRes.data ?? []).flatMap(r => (r as { markets: string[] }).markets))).sort())
+    setMarkets(Array.from(new Set<string>((mRes.data ?? []).flatMap(r => (r as { markets: string[] }).markets))).sort())
     setUserId(auth.data.user?.id ?? null)
     setLoading(false)
   }, [supabase, id])
