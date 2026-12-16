@@ -270,6 +270,26 @@ The 120-day lead exists to leave runway for shopping replacements before a cance
 
 ---
 
+## 7b. Acquisitions mode
+
+The dropdown under the C2 logo switches between **Asset management** and **Acquisitions**. The URL decides the mode, so a link to `/acquisitions/...` always opens in Acquisitions. Asset management is unchanged.
+
+- **Overview** (`/acquisitions/overview`): the morning check. Every deadline in the next 30 days across live deals (contract dates, offers due, next steps, open checklist items), overdue ones in red; equity raised against target on deals at offer or under contract; the live pipeline by stage with year 2 cash-on-cash; and the last 90 days of sourcing (deals added, fits, offers, contracts, why we passed, top brokers).
+- **Pipeline** (`/acquisitions`): every live deal on a board by stage (New, Screening, Underwriting, Offer, Under contract, Closed). Drag a card to move it. The list view shows passed and lost deals with their reason.
+- **Deal page**: facts edited in place, next step and date, offers due, listing broker, buy-box result, people on the deal (equity partners and investors with their commitment and status, lenders, seller, attorneys), activity, bid log, stage history and notes. Passing asks for a reason, so we keep a record of what we walk from.
+  - **Underwriting**: *Quick underwrite* screens a deal from the OM in a couple of minutes: price, units, average in-place rent, and optionally T12 expenses and upfront capex. It shows year 2 cash-on-cash against the hurdle, the highest price that still meets it, going-in cap, DSCR, equity needed and breakeven occupancy. Year 2 is year 1 grown by the rent and expense growth assumptions; reserves sit below NOI; closing costs and upfront capex are paid with equity. *Record a model* saves the headline numbers and link from a full model, an IC case or the broker's pro forma. One version is current (the star); its year 2 cash-on-cash, cap rate and equity go onto the deal and re-run the buy box.
+  - **Contract and key dates**: PSA signed, due diligence ends, earnest money hard, financing contingency and closing, with days to go, plus earnest money, equity target (defaults to the underwriting's equity needed) and the final price once closed.
+  - **Investment committee**: each decision (approved, approved with conditions, revise, declined) with the price it approved up to, conditions and a memo link. A deal at offer or under contract without an approval gets a reminder, not a block.
+  - **Debt quotes**: lender quotes side by side (amount, LTV, rate, IO, amortization, term, fees, recourse, prepayment) with status indicative, term sheet, selected or declined.
+  - **Due diligence and closing checklist**: *Add standard checklist* adds 35 items across contract and legal, due diligence, financing, equity, closing and hand-off, each dated from the key dates. *Re-date from key dates* moves open standard items when a date is extended. Items can be ticked, re-dated, given an owner, renamed, removed, or added.
+  - **Equity raise**: the people section shows committed and soft-circled equity against the target as a bar.
+  - **Hand-off**: on a closed deal, *Hand off to Asset management* adds it as an active property (name, address, units, year built, acquisition date = closing date) and links the two. Nothing is added to Asset management until someone presses it.
+- **Contacts**: the CRM, one list for brokers, investors, equity partners, lenders, sellers and attorneys. A contact can have more than one type, belongs to an organization (brokerage, investment firm, family office, lender…), and has a relationship (new, warm, active, cold), markets, last contact and every deal they're on. Tabs filter by type; "Gone quiet" sorts the ones we haven't talked to longest. Investors and equity partners are visible to partners and analysts only, not viewers.
+- **Activity**: every logged email, call, tour, text and note across deals and contacts.
+- **Buy box**: the screen every deal runs against. A deal **fits** when it passes every rule of an active box, is **near** when it misses one box only on price (within 15%), units (within 5) or year 2 cash-on-cash (within 1 point), and is **unknown** until units and price are known. The year 2 cash-on-cash hurdle (6% to start) only applies once a deal is underwritten. Changing a box re-screens the live deals. The same page holds the quick underwriting defaults (vacancy, expense ratio, reserves, closing costs, loan terms, growth).
+
+**Automations.** `POST /api/acquisitions/ingest` (secured by `CRON_SECRET`) takes emails with any contact (`type: 'activity'`, with an optional `contact_type`) and listings (`type: 'listing'`) from scripts. Stage changes, passes, new deals and contacts, logged activity, people added to a deal, commitment changes, offers, saved underwriting, IC decisions, loan quotes, completed checklist items, key date changes and hand-offs write a row to `acq_events`, which later workflows read from.
+
 ## 8. Reference
 
 ### Keyboard shortcuts
