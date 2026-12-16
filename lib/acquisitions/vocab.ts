@@ -214,3 +214,43 @@ export const KEY_DATES = [
   { key: 'closing_date',       label: 'Closing' },
 ] as const
 export type KeyDateField = typeof KEY_DATES[number]['key']
+
+// ── Deal room (0034) ─────────────────────────────────────────
+
+export const DOC_TYPES = [
+  { value: 'om',                  label: 'Offering memorandum' },
+  { value: 'rent_roll',           label: 'Rent roll' },
+  { value: 't12',                 label: 'T12' },
+  { value: 'financials',          label: 'Other financials' },
+  { value: 'loi',                 label: 'LOI' },
+  { value: 'psa',                 label: 'PSA' },
+  { value: 'amendment',           label: 'PSA amendment' },
+  { value: 'appraisal',           label: 'Appraisal' },
+  { value: 'pca',                 label: 'Property condition report' },
+  { value: 'environmental',       label: 'Environmental (Phase I)' },
+  { value: 'title',               label: 'Title' },
+  { value: 'survey',              label: 'Survey' },
+  { value: 'insurance',           label: 'Insurance quote' },
+  { value: 'loan',                label: 'Loan documents' },
+  { value: 'operating_agreement', label: 'Operating agreement' },
+  { value: 'ic_memo',             label: 'IC memo' },
+  { value: 'photos',              label: 'Photos' },
+  { value: 'other',               label: 'Other' },
+] as const
+export type DocType = typeof DOC_TYPES[number]['value']
+
+// The five every deal needs before IC; shown as chips on the deal.
+export const CORE_DOCS: { value: DocType; short: string }[] = [
+  { value: 'om', short: 'OM' },
+  { value: 'rent_roll', short: 'Rent roll' },
+  { value: 't12', short: 'T12' },
+  { value: 'loi', short: 'LOI' },
+  { value: 'psa', short: 'PSA' },
+]
+
+export const DOC_STATUSES = [
+  { value: 'requested', label: 'Requested' },
+  { value: 'received',  label: 'Received' },
+  { value: 'reviewed',  label: 'Reviewed' },
+] as const
+export type DocStatus = typeof DOC_STATUSES[number]['value']

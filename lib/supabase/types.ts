@@ -300,6 +300,7 @@ export type Database = {
           year2_coc: number | null; going_in_cap: number | null; equity_required: number | null; equity_target: number | null
           psa_date: string | null; dd_end_date: string | null; financing_deadline: string | null
           hard_date: string | null; closing_date: string | null; earnest_money: number | null; closed_price: number | null
+          thesis: string | null; business_plan: string | null; risks: string | null; hold_years: number | null
           created_by: string | null; created_at: string; updated_at: string
         }
         Insert: Partial<Omit<Database['public']['Tables']['deals']['Row'], 'price_per_unit'>> & { name: string }
@@ -340,6 +341,7 @@ export type Database = {
           role: 'listing_broker' | 'buyer_broker' | 'seller' | 'equity_partner' | 'investor' | 'lender' | 'attorney' | 'other'
           commitment: number | null
           commitment_status: 'interested' | 'soft_circled' | 'committed' | 'funded' | 'declined' | null
+          entity_name: string | null; follow_up_date: string | null; funded_on: string | null
           notes: string | null; created_by: string | null; created_at: string; updated_at: string
         }
         Insert: Partial<Database['public']['Tables']['deal_contacts']['Row']> & { deal_id: string; contact_id: string }
@@ -466,6 +468,32 @@ export type Database = {
         Update: Partial<Database['public']['Tables']['acq_events']['Row']>
         Relationships: []
       }
+      deal_documents: {
+        // Deal room (0034). file_path is in the private c2-documents bucket.
+        Row: {
+          id: string; deal_id: string
+          doc_type: 'om' | 'rent_roll' | 't12' | 'financials' | 'loi' | 'psa' | 'amendment' | 'appraisal' | 'pca' | 'environmental' | 'title' | 'survey' | 'insurance' | 'loan' | 'operating_agreement' | 'ic_memo' | 'photos' | 'other'
+          title: string; file_path: string | null; url: string | null; as_of: string | null
+          status: 'requested' | 'received' | 'reviewed'; notes: string | null
+          created_by: string | null; created_at: string; updated_at: string
+        }
+        Insert: Partial<Database['public']['Tables']['deal_documents']['Row']> & { deal_id: string; title: string }
+        Update: Partial<Database['public']['Tables']['deal_documents']['Row']>
+        Relationships: [{ foreignKeyName: 'deal_documents_deal_id_fkey'; columns: ['deal_id']; isOneToOne: false; referencedRelation: 'deals'; referencedColumns: ['id'] }]
+      }
+      deal_comps: {
+        Row: {
+          id: string; deal_id: string; kind: 'sale' | 'rent'; name: string; address: string | null
+          distance_mi: number | null; units: number | null; year_built: number | null
+          sale_date: string | null; sale_price: number | null; cap_rate: number | null
+          avg_rent: number | null; avg_sf: number | null; occupancy: number | null
+          source: string | null; notes: string | null
+          created_by: string | null; created_at: string; updated_at: string
+        }
+        Insert: Partial<Database['public']['Tables']['deal_comps']['Row']> & { deal_id: string; kind: 'sale' | 'rent'; name: string }
+        Update: Partial<Database['public']['Tables']['deal_comps']['Row']>
+        Relationships: [{ foreignKeyName: 'deal_comps_deal_id_fkey'; columns: ['deal_id']; isOneToOne: false; referencedRelation: 'deals'; referencedColumns: ['id'] }]
+      }
       property_codes: {
         // Access codes (0032). The code itself lives in Supabase Vault and is
         // never selectable; read it only through reveal_property_code. Rows
@@ -549,3 +577,5 @@ export type DealUnderwriting = Database['public']['Tables']['deal_underwritings'
 export type DealIcReview = Database['public']['Tables']['deal_ic_reviews']['Row']
 export type DealLoanQuote = Database['public']['Tables']['deal_loan_quotes']['Row']
 export type DealChecklistItem = Database['public']['Tables']['deal_checklist_items']['Row']
+export type DealDocument = Database['public']['Tables']['deal_documents']['Row']
+export type DealComp = Database['public']['Tables']['deal_comps']['Row']
