@@ -15,7 +15,7 @@ import type { Json } from '@/lib/supabase/types'
 // opens the LOI. Nothing is sent anywhere but the model that reads the
 // documents.
 
-export const maxDuration = 180
+export const maxDuration = 120
 
 const MAX_DOCS = 6
 const MAX_PDF_BYTES = 12_000_000        // per PDF
