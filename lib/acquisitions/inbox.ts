@@ -1,8 +1,11 @@
 // Inbox rules: which deals still need a look, which are late for a
-// decision, and which fit but have no offer out. Pure functions so the
+// decision, which fit well enough to go to a full underwrite, and which
+// have a reviewed underwrite and are ready for an LOI. Offers are never
+// the default: every deal that gets one is underwritten in full first,
+// and a person signs off on that underwrite. Pure functions so the
 // inbox, the overview and the morning brief agree.
 
-import type { Deal, DealOffer } from '@/lib/supabase/types'
+import type { Deal, DealOffer, DealUnderwriting } from '@/lib/supabase/types'
 
 /** Business days we allow between a deal arriving and a decision on it. */
 export const DECISION_DAYS = 2
@@ -60,13 +63,29 @@ export function offerState(dealId: string, offers: OfferLite[]): OfferState {
 }
 
 /**
- * Worth an offer: we've looked, our numbers give a price, the buy box
- * doesn't rule it out, and the deal is still open. Our price can be well
- * under the ask; the point is to put a number in front of every seller
- * whose deal works for us at some price.
+ * Goes up to a full underwrite: we've done a fast look, the buy box says
+ * it fits or nearly fits, and we haven't decided yet. Triage only; a
+ * person still sends it up.
  */
-export function worthAnOffer(d: InboxDeal): boolean {
-  return OFFERABLE_STAGES.includes(d.stage) && !!d.looked_at && d.max_price != null && d.max_price > 0 && d.buy_box_fit !== 'miss'
+export function triageUp(d: InboxDeal): boolean {
+  return INBOX_STAGES.includes(d.stage) && !!d.looked_at && (d.buy_box_fit === 'fit' || d.buy_box_fit === 'near')
+}
+
+type UwLite = Pick<DealUnderwriting, 'deal_id' | 'kind' | 'status'>
+export type FullUwState = 'none' | 'draft' | 'reviewed'
+
+/** Where the deal's full underwrite stands. Only a reviewed full or IC case clears an LOI. */
+export function fullUwState(dealId: string, uws: UwLite[]): FullUwState {
+  const mine = uws.filter(u => u.deal_id === dealId && (u.kind === 'full' || u.kind === 'ic'))
+  if (mine.some(u => u.status === 'reviewed')) return 'reviewed'
+  if (mine.length) return 'draft'
+  return 'none'
+}
+
+/** Ready for an LOI: reviewed full underwrite, a price, still open, no offer out. */
+export function readyForLoi(d: InboxDeal & { id: string }, uws: UwLite[], offers: OfferLite[]): boolean {
+  return OFFERABLE_STAGES.includes(d.stage) && fullUwState(d.id, uws) === 'reviewed'
+    && d.max_price != null && d.max_price > 0 && offerState(d.id, offers) !== 'out'
 }
 
 /** Our max price as a share of the ask, e.g. 0.92. Null when either is missing. */

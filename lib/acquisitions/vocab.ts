@@ -129,6 +129,19 @@ export const DEAL_CONTACT_ROLES = [
   { value: 'investor',       label: 'Investor' },
   { value: 'lender',         label: 'Lender' },
   { value: 'attorney',       label: 'Attorney' },
+  // Transaction parties (0036)
+  { value: 'buyer_attorney',   label: 'Our attorney' },
+  { value: 'seller_attorney',  label: 'Seller attorney' },
+  { value: 'lender_attorney',  label: 'Lender attorney' },
+  { value: 'title',            label: 'Title' },
+  { value: 'escrow',           label: 'Escrow' },
+  { value: 'insurance',        label: 'Insurance broker' },
+  { value: 'property_manager', label: 'Property manager' },
+  { value: 'inspector',        label: 'Inspector or engineer' },
+  { value: 'appraiser',        label: 'Appraiser' },
+  { value: 'surveyor',         label: 'Surveyor' },
+  { value: 'environmental',    label: 'Environmental' },
+  { value: 'tax',              label: 'Tax or accounting' },
   { value: 'other',          label: 'Other' },
 ] as const
 export type DealContactRole = typeof DEAL_CONTACT_ROLES[number]['value']
@@ -254,3 +267,74 @@ export const DOC_STATUSES = [
   { value: 'reviewed',  label: 'Reviewed' },
 ] as const
 export type DocStatus = typeof DOC_STATUSES[number]['value']
+
+
+// ── Path to close (0036) ─────────────────────────────────────
+export const SOP_PHASES = [
+  { value: 'pre_psa',      label: 'LOI to PSA',               hint: 'Accepted LOI through signed contract' },
+  { value: 'dd_physical',  label: 'Diligence: physical',      hint: 'Inspections, reports, unit walks' },
+  { value: 'dd_financial', label: 'Diligence: financial and legal', hint: 'Title, financials, leases, contracts, debt' },
+  { value: 'closing',      label: 'Closing',                  hint: 'Loan, equity, insurance, settlement' },
+  { value: 'post_close',   label: 'Takeover',                 hint: 'First 30 days under our ownership' },
+] as const
+export type SopPhase = typeof SOP_PHASES[number]['value']
+
+export const TASK_STATUSES = [
+  { value: 'open',        label: 'Not started' },
+  { value: 'in_progress', label: 'In progress' },
+  { value: 'blocked',     label: 'Blocked' },
+  { value: 'done',        label: 'Done' },
+  { value: 'na',          label: 'Not needed' },
+] as const
+export type TaskStatus = typeof TASK_STATUSES[number]['value']
+
+export const REQUEST_GROUPS = [
+  { value: 'title_legal', label: 'Title, survey and legal' },
+  { value: 'operations',  label: 'Operations and management' },
+  { value: 'physical',    label: 'Physical' },
+  { value: 'general',     label: 'General' },
+] as const
+export type RequestGroup = typeof REQUEST_GROUPS[number]['value']
+
+export const REQUEST_STATUSES = [
+  { value: 'open',      label: 'Not asked' },
+  { value: 'requested', label: 'Requested' },
+  { value: 'partial',   label: 'Partial' },
+  { value: 'received',  label: 'Received' },
+  { value: 'na',        label: 'Not applicable' },
+] as const
+export type RequestStatus = typeof REQUEST_STATUSES[number]['value']
+
+export const QUESTION_KINDS = [
+  { value: 'broker', label: 'Ask the broker' },
+  { value: 'onsite', label: 'Confirm on site' },
+  { value: 'seller', label: 'Ask the seller' },
+  { value: 'lender', label: 'Ask the lender' },
+  { value: 'other',  label: 'Other' },
+] as const
+export const QUESTION_STATUSES = [
+  { value: 'open',     label: 'Open' },
+  { value: 'asked',    label: 'Asked' },
+  { value: 'answered', label: 'Answered' },
+  { value: 'verified', label: 'Verified' },
+  { value: 'dropped',  label: 'Dropped' },
+] as const
+export const IMPACTS = [
+  { value: 'high',   label: 'High' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'low',    label: 'Low' },
+] as const
+
+export const COST_CATEGORIES = [
+  { value: 'third_party', label: 'Third-party report' },
+  { value: 'legal',       label: 'Legal' },
+  { value: 'lender',      label: 'Lender fees' },
+  { value: 'travel',      label: 'Travel' },
+  { value: 'deposit_fee', label: 'Deposit or escrow fee' },
+  { value: 'other',       label: 'Other' },
+] as const
+
+// ── Reach-out cadence (0036) ─────────────────────────────────
+/** Days between touches when a contact has no cadence of its own. */
+export const FALLBACK_CADENCE: Record<string, number> = { broker: 30, investor: 60, equity_partner: 45, lender: 90 }
+export const CADENCE_TYPES = ['broker', 'investor', 'equity_partner', 'lender'] as const

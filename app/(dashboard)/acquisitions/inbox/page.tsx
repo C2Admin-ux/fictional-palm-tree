@@ -1,16 +1,18 @@
 'use client'
 
 // Acquisitions inbox: every deal that comes in, from any broker or the
-// listing digest, until we pursue it, put it on watch or pass. The goal
-// is a real look at each one within two business days, and an offer on
-// every deal that works for us at some price.
+// listing digest, until we send it up, put it on watch or pass. The goal
+// is a real look at each one within two business days. Offers are not
+// the default: deals that fit go up to a full underwrite, a person
+// refines and reviews it, and only then does an LOI get drafted.
 //
 //   To look at   New and screening deals not on watch. A fast look is
 //                the quick underwrite; saving one gives our max price
-//                at the year 2 hurdle.
-//   Offer push   Deals we've looked at that work at some price and have
-//                no offer out. Draft LOI puts a draft offer at our
-//                number and opens the LOI.
+//                at the year 2 hurdle and the buy-box fit.
+//   Underwrite   Deals that fit or nearly fit, waiting to be sent up;
+//                deals in full underwrite (draft or reviewed); and
+//                deals with a reviewed underwrite and no offer out,
+//                which can get an LOI.
 //   Watching     Deals put aside until a date (price, timing).
 //   Outside box  Deals the buy box rules out, kept for the record.
 
@@ -32,21 +34,22 @@ import { AddDealModal } from '@/components/acquisitions/add-deal-modal'
 import { QuickUwModal } from '@/components/acquisitions/underwriting-section'
 import { hurdleFrom, loadBuyBoxes, loadUwDefaults } from '@/lib/acquisitions/data'
 import { FALLBACK_UW_DEFAULTS, type UwDefaults } from '@/lib/acquisitions/underwriting'
-import { FALLBACK_LOI_DEFAULTS, earnestFor, loadLoiDefaults, offerPriceFor, type LoiDefaults } from '@/lib/acquisitions/loi'
+import { FALLBACK_LOI_DEFAULTS, loadLoiDefaults, offerPriceFor, type LoiDefaults } from '@/lib/acquisitions/loi'
 import {
-  DECISION_DAYS, arrivedAt, businessDaysSince, decisionLate, inInbox, isWatching, maxVsAsk, offerState, worthAnOffer,
-  type OfferState,
+  DECISION_DAYS, arrivedAt, businessDaysSince, decisionLate, fullUwState, inInbox, isWatching, maxVsAsk, offerState,
+  readyForLoi, triageUp, type FullUwState, type OfferState,
 } from '@/lib/acquisitions/inbox'
 import { PASS_REASONS, STAGE_LABEL, type PassReason } from '@/lib/acquisitions/vocab'
-import { Calculator, Clock, Eye, Mail, FileSignature, Inbox as InboxIcon, Plus, ThumbsUp, XCircle } from 'lucide-react'
+import { ArrowUpCircle, Calculator, Clock, Eye, Mail, FileSignature, Inbox as InboxIcon, Plus, ThumbsUp, XCircle } from 'lucide-react'
 
 const ROW_SELECT = '*, broker:crm_contacts!deals_broker_id_fkey(id, full_name), deal_sources(count)'
 type Row = Deal & { broker: { id: string; full_name: string } | null; deal_sources: { count: number }[] }
-type Tab = 'look' | 'offer' | 'watch' | 'outside'
+type Tab = 'look' | 'underwrite' | 'watch' | 'outside'
+type UwLite = Pick<DealUnderwriting, 'deal_id' | 'kind' | 'status'>
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'look', label: 'To look at' },
-  { key: 'offer', label: 'Offer push' },
+  { key: 'underwrite', label: 'Underwrite' },
   { key: 'watch', label: 'Watching' },
   { key: 'outside', label: 'Outside the box' },
 ]
@@ -67,6 +70,7 @@ function InboxInner() {
 
   const [rows, setRows] = useState<Row[]>([])
   const [offers, setOffers] = useState<Pick<DealOffer, 'deal_id' | 'status'>[]>([])
+  const [uws, setUws] = useState<UwLite[]>([])
   const [contacts, setContacts] = useState<ContactLite[]>([])
   const [markets, setMarkets] = useState<string[]>([])
   const [userId, setUserId] = useState<string | null>(null)
@@ -80,20 +84,23 @@ function InboxInner() {
   const [passing, setPassing] = useState<Row | null>(null)
   const [watching, setWatching] = useState<Row | null>(null)
   const [sending, setSending] = useState(false)
+  const [brief, setBrief] = useState<{ subject: string; html: string } | null>(null)
 
   const fetchAll = useCallback(async () => {
-    const [dRes, oRes, cRes, boxes, uw, loiD, auth] = await Promise.all([
+    const [dRes, oRes, uRes, cRes, boxes, uw, loiD, auth] = await Promise.all([
       supabase.from('deals').select(ROW_SELECT).in('stage', ['new', 'screening', 'underwriting', 'offer'])
         .order('first_seen_at', { ascending: false, nullsFirst: false }),
       supabase.from('deal_offers').select('deal_id, status'),
+      supabase.from('deal_underwritings').select('deal_id, kind, status').in('kind', ['full', 'ic']),
       supabase.from('crm_contacts').select(CONTACT_LITE_SELECT).order('full_name'),
       loadBuyBoxes(supabase),
       loadUwDefaults(supabase),
       loadLoiDefaults(supabase),
       supabase.auth.getUser(),
     ])
-    if (dRes.error) {
-      if (isSchemaGapError(dRes.error)) setSchemaGap(dRes.error)
+    const firstErr = dRes.error ?? uRes.error
+    if (firstErr) {
+      if (isSchemaGapError(firstErr)) setSchemaGap(firstErr)
       else toast('Could not load the inbox', { tone: 'error' })
       setLoading(false)
       return
@@ -101,6 +108,7 @@ function InboxInner() {
     const ds = (dRes.data ?? []) as unknown as Row[]
     setRows(ds)
     setOffers((oRes.data ?? []) as Pick<DealOffer, 'deal_id' | 'status'>[])
+    setUws((uRes.data ?? []) as UwLite[])
     setContacts((cRes.data ?? []) as unknown as ContactLite[])
     setHurdle(hurdleFrom(boxes))
     setUwDefaults(uw)
@@ -119,14 +127,22 @@ function InboxInner() {
   const toLook = rows.filter(d => inInbox(d, today) && d.buy_box_fit !== 'miss')
   const outside = rows.filter(d => inInbox(d, today) && d.buy_box_fit === 'miss')
   const watchingRows = rows.filter(d => isWatching(d, today))
-  const push = rows.filter(d => worthAnOffer(d) && offerState(d.id, offers) !== 'out' && !isWatching(d, today))
+  // Underwrite tab: fits waiting to be sent up, deals in full underwrite,
+  // and deals cleared for an LOI.
+  const sendUp = rows.filter(d => triageUp(d) && !isWatching(d, today))
+  const inUw = rows.filter(d => (d.stage === 'underwriting' || d.stage === 'offer') && !isWatching(d, today))
+  const ready = inUw.filter(d => readyForLoi(d, uws, offers))
+  const uwRows = [...sendUp, ...inUw]
   const late = toLook.filter(d => decisionLate(d))
   const dueSoon = rows.filter(d => d.offers_due_date && d.offers_due_date >= today && d.offers_due_date <= format(addDays(new Date(), 7), 'yyyy-MM-dd'))
 
-  const counts: Record<Tab, number> = { look: toLook.length, offer: push.length, watch: watchingRows.length, outside: outside.length }
+  const counts: Record<Tab, number> = { look: toLook.length, underwrite: uwRows.length, watch: watchingRows.length, outside: outside.length }
   // Late deals first, then the newest.
   const lookSorted = [...toLook].sort((a, b) => Number(decisionLate(b)) - Number(decisionLate(a)) || arrivedAt(b).localeCompare(arrivedAt(a)))
-  const pushSorted = [...push].sort((a, b) => (a.offers_due_date ?? '9999').localeCompare(b.offers_due_date ?? '9999') || (maxVsAsk(b) ?? 0) - (maxVsAsk(a) ?? 0))
+  // Ready for an LOI first, then in underwrite, then waiting to go up; offer dates break ties.
+  const uwRank = (d: Row) => readyForLoi(d, uws, offers) ? 0 : (d.stage === 'underwriting' || d.stage === 'offer') ? 1 : 2
+  const uwSorted = [...uwRows].sort((a, b) => uwRank(a) - uwRank(b)
+    || (a.offers_due_date ?? '9999').localeCompare(b.offers_due_date ?? '9999') || (maxVsAsk(b) ?? 0) - (maxVsAsk(a) ?? 0))
 
   function setTab(t: Tab) {
     const q = new URLSearchParams(params.toString())
@@ -147,30 +163,23 @@ function InboxInner() {
   }
 
   async function draftLoi(d: Row) {
-    const price = offerPriceFor(d.max_price, d.asking_price, loi.price_round_to)
-    if (price == null) { toast('Do a fast look first so there is a price to offer', { tone: 'error' }); return }
-    const { data: existing } = await supabase.from('deal_offers').select('id').eq('deal_id', d.id).eq('status', 'draft').limit(1)
-    if (!existing?.length) {
-      const { error } = await supabase.from('deal_offers').insert({
-        deal_id: d.id, price, earnest_money: earnestFor(price, loi.earnest_money_pct),
-        dd_days: loi.dd_days, close_days: loi.close_days, status: 'draft', created_by: userId,
-        loi_terms: {
-          buyer_entity: loi.buyer_entity, financing_days: loi.financing_days, response_days: loi.response_days,
-          signer_name: loi.signer_name, signer_title: loi.signer_title, extra_terms: loi.extra_terms,
-        },
-      })
-      if (error) { toast('Could not start the offer', { tone: 'error' }); return }
+    if (fullUwState(d.id, uws) !== 'reviewed') {
+      toast('An LOI waits on a reviewed full underwrite', { tone: 'error' })
+      return
     }
+    // The LOI page fills its terms from the reviewed underwrite and the
+    // LOI defaults, and saves the draft offer itself.
     router.push(`/acquisitions/deals/${d.id}/loi`)
   }
 
-  async function emailBrief() {
+  // Preview only: nothing is emailed from here.
+  async function previewBrief() {
     setSending(true)
-    const res = await fetch('/api/acquisitions/brief', { method: 'POST' })
+    const res = await fetch('/api/acquisitions/brief?preview=1', { method: 'POST' })
     const body = await res.json().catch(() => ({}))
     setSending(false)
-    if (!res.ok) { toast(body.error ?? 'Could not send the brief', { tone: 'error' }); return }
-    toast(`Brief sent to ${body.to}`)
+    if (!res.ok) { toast(body.error ?? 'Could not build the brief', { tone: 'error' }); return }
+    setBrief({ subject: String(body.subject ?? ''), html: String(body.html ?? '') })
   }
 
   return (
@@ -179,12 +188,12 @@ function InboxInner() {
         <div>
           <h1 className="page-title">Inbox</h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Every deal that comes in gets a look within {DECISION_DAYS} business days, and an offer if it works at some price.
+            Every deal gets a look within {DECISION_DAYS} business days. Deals that fit go to a full underwrite before any offer.
           </p>
         </div>
         <div className="flex gap-2">
-          <button onClick={() => void emailBrief()} disabled={sending} className="btn-secondary" title="The morning brief: offer push, late decisions, offers due and new deals">
-            <Mail size={14} />{sending ? 'Sending…' : 'Email me the brief'}
+          <button onClick={() => void previewBrief()} disabled={sending} className="btn-secondary" title="The morning brief: late decisions, deals to send up, underwrites, offers due and calls due">
+            <Mail size={14} />{sending ? 'Building…' : 'Morning brief'}
           </button>
           <button onClick={() => setShowAdd(true)} className="btn-primary"><Plus size={14} />Add a deal</button>
         </div>
@@ -194,11 +203,12 @@ function InboxInner() {
 
       {!schemaGap && (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             <Stat label="To look at" value={toLook.length} onClick={() => setTab('look')} />
             <Stat label={`Late, over ${DECISION_DAYS} business days`} value={late.length} tone={late.length ? 'bad' : undefined} onClick={() => setTab('look')} />
-            <Stat label="Work for us, no offer out" value={push.length} tone={push.length ? 'warn' : undefined} onClick={() => setTab('offer')} />
-            <Stat label="Offers due in 7 days" value={dueSoon.length} tone={dueSoon.length ? 'warn' : undefined} onClick={() => setTab('offer')} />
+            <Stat label="Fit, send to full underwrite" value={sendUp.length} tone={sendUp.length ? 'warn' : undefined} onClick={() => setTab('underwrite')} />
+            <Stat label={`In underwrite · ${ready.length} ready for an LOI`} value={inUw.length} onClick={() => setTab('underwrite')} />
+            <Stat label="Offers due in 7 days" value={dueSoon.length} tone={dueSoon.length ? 'warn' : undefined} onClick={() => setTab('underwrite')} />
           </div>
 
           <div className="flex gap-1 border-b border-slate-200">
@@ -217,29 +227,29 @@ function InboxInner() {
                 lookSorted.length === 0
                   ? <EmptyState icon={<InboxIcon size={36} />} title="Nothing waiting" hint="New deals from brokers and the listing digest land here." />
                   : <DealTable rows={lookSorted} offers={offers} hurdle={hurdle} mode="look"
-                      onLook={openLook} onPursue={d => void update(d, { stage: 'underwriting', watch_until: null }, `${d.name} moved to Underwriting`)}
+                      uws={uws} onLook={openLook} onPursue={d => void update(d, { stage: 'underwriting', watch_until: null }, `${d.name} sent to full underwrite`)}
                       onWatch={setWatching} onPass={setPassing} onDraft={draftLoi} />
               )}
-              {tab === 'offer' && (
-                pushSorted.length === 0
-                  ? <EmptyState icon={<FileSignature size={36} />} title="No deals waiting on an offer"
-                      hint="A deal shows here once a fast look gives a price that meets the hurdle and nothing rules it out." />
-                  : <DealTable rows={pushSorted} offers={offers} hurdle={hurdle} mode="offer" loi={loi}
-                      onLook={openLook} onPursue={d => void update(d, { stage: 'underwriting' }, `${d.name} moved to Underwriting`)}
+              {tab === 'underwrite' && (
+                uwSorted.length === 0
+                  ? <EmptyState icon={<FileSignature size={36} />} title="Nothing in underwrite"
+                      hint="Deals that fit or nearly fit after a fast look show here to send up for a full underwrite." />
+                  : <DealTable rows={uwSorted} offers={offers} hurdle={hurdle} mode="underwrite" loi={loi}
+                      uws={uws} onLook={openLook} onPursue={d => void update(d, { stage: 'underwriting', watch_until: null }, `${d.name} sent to full underwrite`)}
                       onWatch={setWatching} onPass={setPassing} onDraft={draftLoi} />
               )}
               {tab === 'watch' && (
                 watchingRows.length === 0
                   ? <EmptyState icon={<Eye size={36} />} title="Nothing on watch" hint="Put a deal on watch when the price or timing is off. It comes back on the date you pick." />
                   : <DealTable rows={watchingRows} offers={offers} hurdle={hurdle} mode="watch"
-                      onLook={openLook} onPursue={d => void update(d, { watch_until: null }, `${d.name} is back in the inbox`)}
+                      uws={uws} onLook={openLook} onPursue={d => void update(d, { watch_until: null }, `${d.name} is back in the inbox`)}
                       onWatch={setWatching} onPass={setPassing} onDraft={draftLoi} />
               )}
               {tab === 'outside' && (
                 outside.length === 0
                   ? <EmptyState icon={<XCircle size={36} />} title="Nothing outside the box" hint="Deals the buy box rules out wait here for a quick pass." />
                   : <DealTable rows={outside} offers={offers} hurdle={hurdle} mode="outside"
-                      onLook={openLook} onPursue={d => void update(d, { stage: 'underwriting' }, `${d.name} moved to Underwriting`)}
+                      uws={uws} onLook={openLook} onPursue={d => void update(d, { stage: 'underwriting' }, `${d.name} sent to full underwrite`)}
                       onWatch={setWatching} onPass={setPassing} onDraft={draftLoi} />
               )}
             </>
@@ -261,6 +271,12 @@ function InboxInner() {
             setLooking(null)
             await fetchAll()
           }} />
+      )}
+
+      {brief && (
+        <Modal title={brief.subject || 'Morning brief'} onClose={() => setBrief(null)} maxWidth="2xl">
+          <iframe title="Morning brief" srcDoc={brief.html} sandbox="" className="w-full h-[70vh] border-0 bg-white" />
+        </Modal>
       )}
 
       {passing && <PassModal deal={passing} onClose={() => setPassing(null)}
@@ -292,10 +308,12 @@ function Stat({ label, value, tone, onClick }: { label: string; value: number; t
 }
 
 const OFFER_LABEL: Record<OfferState, string> = { none: 'No offer', drafted: 'LOI drafted', out: 'Offer out' }
+const UW_LABEL: Record<FullUwState, string> = { none: 'Not started', draft: 'Draft, needs review', reviewed: 'Reviewed' }
 
-function DealTable({ rows, offers, hurdle, mode, loi, onLook, onPursue, onWatch, onPass, onDraft }: {
+function DealTable({ rows, offers, uws, hurdle, mode, loi, onLook, onPursue, onWatch, onPass, onDraft }: {
   rows: Row[]
   offers: Pick<DealOffer, 'deal_id' | 'status'>[]
+  uws: UwLite[]
   hurdle: number
   mode: Tab
   loi?: LoiDefaults
@@ -313,7 +331,7 @@ function DealTable({ rows, offers, hurdle, mode, loi, onLook, onPursue, onWatch,
             <th className="px-3 py-2 font-medium">Property</th>
             <th className="px-3 py-2 font-medium">Ask</th>
             <th className="px-3 py-2 font-medium">Our max at {hurdle}%</th>
-            <th className="px-3 py-2 font-medium">{mode === 'offer' ? 'Offer' : 'Broker'}</th>
+            <th className="px-3 py-2 font-medium">{mode === 'underwrite' ? 'Full underwrite' : 'Broker'}</th>
             <th className="px-3 py-2 font-medium">{mode === 'watch' ? 'Watch until' : 'In inbox'}</th>
             <th className="px-3 py-2 font-medium text-right">Decide</th>
           </tr>
@@ -326,6 +344,9 @@ function DealTable({ rows, offers, hurdle, mode, loi, onLook, onPursue, onWatch,
             const sources = d.deal_sources?.[0]?.count ?? 0
             const state = offerState(d.id, offers)
             const ourPrice = loi ? offerPriceFor(d.max_price, d.asking_price, loi.price_round_to) : null
+            const uwState = fullUwState(d.id, uws)
+            const sentUp = d.stage === 'underwriting' || d.stage === 'offer'
+            const canLoi = readyForLoi(d, uws, offers)
             return (
               <tr key={d.id} className="align-top">
                 <td className="px-3 py-2.5">
@@ -361,11 +382,13 @@ function DealTable({ rows, offers, hurdle, mode, loi, onLook, onPursue, onWatch,
                   ) : <span className="text-xs text-slate-400">Not looked at</span>}
                 </td>
                 <td className="px-3 py-2.5 text-xs text-slate-600">
-                  {mode === 'offer' ? (
-                    <>
-                      <div className="tabular-nums text-sm text-slate-900">{ourPrice ? formatCurrency(ourPrice) : '—'}</div>
-                      <div>{OFFER_LABEL[state]}</div>
-                    </>
+                  {mode === 'underwrite' ? (
+                    sentUp ? (
+                      <>
+                        <div className={cn('text-sm', uwState === 'reviewed' ? 'text-green-700' : uwState === 'draft' ? 'text-amber-700' : 'text-slate-900')}>{UW_LABEL[uwState]}</div>
+                        {uwState === 'reviewed' && <div>{state === 'none' ? (ourPrice ? `LOI at ${formatCurrency(ourPrice)}` : 'No price at the hurdle') : OFFER_LABEL[state]}</div>}
+                      </>
+                    ) : <div className="text-sm text-slate-900">Waiting to be sent up</div>
                   ) : d.broker ? (
                     <Link href={`/acquisitions/contacts/${d.broker.id}`} className="hover:underline">{d.broker.full_name}</Link>
                   ) : <span className="text-slate-400">None</span>}
@@ -382,20 +405,22 @@ function DealTable({ rows, offers, hurdle, mode, loi, onLook, onPursue, onWatch,
                 </td>
                 <td className="px-3 py-2.5">
                   <div className="flex items-center justify-end gap-1 flex-wrap">
-                    {mode === 'offer' ? (
+                    {canLoi && (
                       <button onClick={() => onDraft(d)} className="btn-primary !py-1 !px-2 text-xs"><FileSignature size={12} />{state === 'drafted' ? 'Open LOI' : 'Draft LOI'}</button>
-                    ) : (
+                    )}
+                    {sentUp && !canLoi && (
+                      <Link href={`/acquisitions/deals/${d.id}#underwriting`} className="btn-secondary !py-1 !px-2 text-xs">
+                        <Calculator size={12} />{uwState === 'none' ? 'Start underwrite' : 'Open underwrite'}
+                      </Link>
+                    )}
+                    {!sentUp && (
                       <button onClick={() => onLook(d)} className="btn-secondary !py-1 !px-2 text-xs"><Calculator size={12} />{d.looked_at ? 'Look again' : 'Fast look'}</button>
                     )}
-                    {mode === 'look' && worthAnOffer(d) && state !== 'out' && (
-                      <button onClick={() => onDraft(d)} className="btn-secondary !py-1 !px-2 text-xs"><FileSignature size={12} />LOI</button>
-                    )}
-                    {mode === 'offer' && (
-                      <button onClick={() => onLook(d)} className="btn-secondary !py-1 !px-2 text-xs"><Calculator size={12} />Look again</button>
-                    )}
-                    {(d.stage === 'new' || d.stage === 'screening' || mode === 'watch') && (
-                      <button onClick={() => onPursue(d)} className="btn-secondary !py-1 !px-2 text-xs" title={mode === 'watch' ? 'Back to the inbox' : 'Move to Underwriting'}>
-                        <ThumbsUp size={12} />{mode === 'watch' ? 'Unwatch' : 'Pursue'}
+                    {mode === 'watch' ? (
+                      <button onClick={() => onPursue(d)} className="btn-secondary !py-1 !px-2 text-xs" title="Back to the inbox"><ThumbsUp size={12} />Unwatch</button>
+                    ) : (d.stage === 'new' || d.stage === 'screening') && (
+                      <button onClick={() => onPursue(d)} className={cn(mode === 'underwrite' ? 'btn-primary' : 'btn-secondary', '!py-1 !px-2 text-xs')} title="Send up for a full underwrite">
+                        <ArrowUpCircle size={12} />Full underwrite
                       </button>
                     )}
                     {mode !== 'watch' && <button onClick={() => onWatch(d)} className="btn-secondary !py-1 !px-2 text-xs"><Eye size={12} />Watch</button>}

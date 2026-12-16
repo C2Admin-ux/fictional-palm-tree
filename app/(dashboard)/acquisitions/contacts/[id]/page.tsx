@@ -24,6 +24,9 @@ import {
 } from '@/lib/acquisitions/vocab'
 import { ensureOrganization, orgKindFor, type ContactLite } from '@/lib/acquisitions/contacts'
 import { ArrowLeft, Mail, Phone, MessageSquarePlus, Plus, Trash2, Link2 } from 'lucide-react'
+import { FALLBACK_CADENCE } from '@/lib/acquisitions/vocab'
+import { cadenceFor, cadenceIsCustom, loadCadenceDefaults, nextTouchDue, type CadenceDefaults } from '@/lib/acquisitions/cadence'
+import { formatDateShort, todayISO } from '@/lib/utils'
 
 type ContactFull = CrmContact & { crm_organizations: { id: string; name: string } | null }
 type DealLite = Pick<Deal, 'id' | 'name' | 'stage' | 'units' | 'asking_price' | 'city' | 'state' | 'buy_box_fit'>
@@ -46,6 +49,7 @@ export default function ContactPage() {
   const [loading, setLoading] = useState(true)
   const [schemaGap, setSchemaGap] = useState<{ code?: string | null; message?: string | null } | null>(null)
   const [modal, setModal] = useState<'log' | 'deal' | 'link' | null>(null)
+  const [cadence, setCadence] = useState<CadenceDefaults>(FALLBACK_CADENCE)
 
   const fetchAll = useCallback(async () => {
     const [cRes, lRes, dcRes, dRes, aRes, pRes, mRes, auth] = await Promise.all([
@@ -58,6 +62,7 @@ export default function ContactPage() {
       supabase.from('acq_buy_boxes').select('markets'),
       supabase.auth.getUser(),
     ])
+    setCadence(await loadCadenceDefaults(supabase))
     if (cRes.error) {
       if (isSchemaGapError(cRes.error)) setSchemaGap(cRes.error)
       else toast('Could not load contact', { tone: 'error' })
@@ -194,6 +199,9 @@ export default function ContactPage() {
               <InlineText value={contact.markets.join(', ')} placeholder="e.g. Casper, Cheyenne"
                 onSave={v => void patch({ markets: v.split(',').map(s => s.trim()).filter(Boolean) })} />
             </Row>
+            <Row label="Reach out">
+              <CadenceControl contact={contact} defaults={cadence} onSave={days => void patch({ cadence_days: days })} />
+            </Row>
             {isBroker && (
               <Row label="Buyer list">
                 <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
@@ -289,6 +297,37 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
     <div className="flex items-start gap-3">
       <span className="text-xs text-slate-500 w-24 flex-shrink-0 pt-0.5">{label}</span>
       <div className="flex-1 min-w-0 text-sm text-slate-800">{children}</div>
+    </div>
+  )
+}
+
+
+const CADENCE_CHOICES = [7, 14, 21, 30, 45, 60, 90, 120, 180, 365]
+
+/** How often we reach out to this contact, and when the next touch is due. */
+function CadenceControl({ contact, defaults, onSave }: {
+  contact: CrmContact
+  defaults: CadenceDefaults
+  onSave: (days: number | null) => void
+}) {
+  const typeDefault = cadenceFor({ types: contact.types, cadence_days: null }, defaults)
+  const days = cadenceFor(contact, defaults)
+  const due = nextTouchDue(contact, defaults)
+  const overdue = due != null && due <= todayISO()
+  const options = [
+    { value: 'default', label: typeDefault ? `Default for type (every ${typeDefault} days)` : 'No cadence' },
+    ...CADENCE_CHOICES.map(n => ({ value: String(n), label: `Every ${n} days` })),
+  ]
+  return (
+    <div className="text-sm">
+      <InlineSelect value={cadenceIsCustom(contact) ? String(contact.cadence_days) : 'default'} options={options}
+        onSave={v => onSave(v === 'default' ? null : Number(v))}
+        trigger={<span className="text-slate-700">{days ? `Every ${days} days${cadenceIsCustom(contact) ? '' : ' (default)'}` : 'No cadence'}</span>} />
+      {due && (
+        <div className={cn('text-xs', overdue ? 'text-amber-700' : 'text-slate-500')}>
+          {overdue ? `Due since ${formatDateShort(due)}` : `Next touch ${formatDateShort(due)}`}
+        </div>
+      )}
     </div>
   )
 }

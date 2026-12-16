@@ -158,16 +158,26 @@ alter table deal_offers
   add column if not exists loi_terms jsonb not null default '{}',
   add column if not exists sent_at timestamptz;
 
+-- Defaults follow the standard C2 LOI (Quimby, Bank Lofts).
 insert into acq_settings (key, value) values ('loi_defaults', jsonb_build_object(
-  'buyer_entity', 'C2 Capital Partners, LLC, or its assignee',
+  'buyer_entity', 'C2 Capital Partners, LLC',
+  'co_buyer_entity', '',
   'earnest_money_pct', 1,         -- % of price, first deposit
-  'dd_days', 30,                  -- due diligence, from the effective date
-  'financing_days', 45,           -- financing contingency, from the effective date
-  'close_days', 30,               -- closing, days after due diligence ends
-  'response_days', 5,             -- LOI expires if not accepted
+  'dd_days', 30,                  -- study period, from the signed PSA
+  'financing_days', 45,           -- internal key date only; not in the C2 LOI
+  'close_days', 30,               -- closing, days after the study period
+  'response_days', 5,             -- countersign deadline, 5:00 PM MT
+  'psa_days', 5,                  -- business days for the seller's PSA draft
+  'em_days', 3,                   -- business days after the PSA to fund earnest money
+  'seller_docs_days', 3,          -- business days after the PSA for Exhibit A items
+  'extension_days', 30,           -- one-time closing extension
+  'extension_deposit', 0,         -- 0 = same as the earnest money
+  'exclusivity', 'through the end of the Study Period',
   'price_round_to', 5000,         -- offer price rounds down to this
-  'signer_name', '',
-  'signer_title', 'Partner',
+  'signer_name', 'Cory Jurasits',
+  'signer_title', 'Managing Partner',
+  'co_signer_name', '',
+  'co_signer_title', '',
   'extra_terms', ''
 ))
 on conflict (key) do nothing;
