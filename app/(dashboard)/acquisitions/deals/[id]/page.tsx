@@ -24,7 +24,6 @@ import { toast } from '@/components/ui/toast'
 import { FitBadge, StageBadge } from '@/components/acquisitions/badges'
 import { ActivityTimeline, ACTIVITY_SELECT, type ActivityRow } from '@/components/acquisitions/activity-timeline'
 import { LogActivityModal } from '@/components/acquisitions/log-activity-modal'
-import { UnderwritingSection } from '@/components/acquisitions/underwriting-section'
 import { ChecklistSection, EquityProgress, HandoffBanner, IcSection, KeyDatesSection, LoanQuotesSection } from '@/components/acquisitions/lifecycle-sections'
 import { DealContactModal } from '@/components/acquisitions/deal-contact-modal'
 import { CONTACT_LITE_SELECT, contactLabel, type ContactLite } from '@/lib/acquisitions/contacts'
@@ -287,8 +286,6 @@ export default function DealPage() {
 
         {/* Right two columns: activity, bids, notes, history */}
         <div className="lg:col-span-2 space-y-5">
-          <UnderwritingSection deal={deal} userId={userId}
-            onCurrentChanged={coc => patch({ year2_coc: coc })} />
 
           <section className="card p-4">
             <div className="flex items-center justify-between mb-1">
