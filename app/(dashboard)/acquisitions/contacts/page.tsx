@@ -2,23 +2,25 @@
 
 // Contacts: the CRM list. Brokers, investors, equity partners, lenders
 // and everyone else, with their organization, how warm the relationship
-// is and when we last talked. Tabs by type; "Gone quiet" sorts the ones
-// we haven't been in touch with longest.
+// is and when we last talked. Tabs by type; "Calls due" lists everyone
+// past their reach-out cadence (set per contact, or by type on the Buy
+// box page), most overdue first.
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import type { CrmContact } from '@/lib/supabase/types'
-import { cn } from '@/lib/utils'
+import { cn, formatDateShort, todayISO } from '@/lib/utils'
+import { daysOverdue, loadCadenceDefaults, nextTouchDue, touchDue, type CadenceDefaults } from '@/lib/acquisitions/cadence'
 import { FilterSelect } from '@/components/ui/select'
 import { EmptyState } from '@/components/ui/empty-state'
 import { SchemaGapNotice } from '@/components/ui/schema-gap-notice'
 import { isSchemaGapError } from '@/lib/supabase/schema-errors'
 import { ContactFormModal } from '@/components/acquisitions/contact-form-modal'
 import { ContactTypeBadges, RelationshipBadge, lastContactLabel } from '@/components/acquisitions/badges'
-import { CONTACT_TYPES, RELATIONSHIPS, type ContactType } from '@/lib/acquisitions/vocab'
-import { Plus, Users, Search, Check } from 'lucide-react'
+import { CONTACT_TYPES, FALLBACK_CADENCE, RELATIONSHIPS, type ContactType } from '@/lib/acquisitions/vocab'
+import { Plus, Users, Search, Check, PhoneCall } from 'lucide-react'
 
 type ContactRow = CrmContact & {
   crm_organizations: { id: string; name: string } | null
@@ -28,8 +30,10 @@ type ContactRow = CrmContact & {
 type SortKey = 'name' | 'last_contact' | 'quiet'
 
 // The tabs most used day to day; the type filter covers the rest.
-const TABS: { value: 'all' | ContactType; label: string }[] = [
+type TabValue = 'all' | 'due' | ContactType
+const TABS: { value: TabValue; label: string }[] = [
   { value: 'all', label: 'All' },
+  { value: 'due', label: 'Calls due' },
   { value: 'broker', label: 'Brokers' },
   { value: 'investor', label: 'Investors' },
   { value: 'equity_partner', label: 'Equity partners' },
@@ -48,7 +52,8 @@ function ContactsInner() {
   const supabase = useMemo(() => createClient(), [])
   const router = useRouter()
   const params = useSearchParams()
-  const type = (params.get('type') ?? 'all') as 'all' | ContactType
+  const tab = (params.get('type') ?? 'all') as TabValue
+  const type = (tab === 'due' ? 'all' : tab) as 'all' | ContactType
   const [rows, setRows] = useState<ContactRow[]>([])
   const [loading, setLoading] = useState(true)
   const [schemaGap, setSchemaGap] = useState<{ code?: string | null; message?: string | null } | null>(null)
@@ -58,6 +63,7 @@ function ContactsInner() {
   const [rel, setRel] = useState('all')
   const [sort, setSort] = useState<SortKey>('name')
   const [showNew, setShowNew] = useState(false)
+  const [cadence, setCadence] = useState<CadenceDefaults>(FALLBACK_CADENCE)
 
   const fetchAll = useCallback(async () => {
     const [cRes, auth] = await Promise.all([
@@ -72,12 +78,14 @@ function ContactsInner() {
       return
     }
     setRows((cRes.data ?? []) as unknown as ContactRow[])
+    setCadence(await loadCadenceDefaults(supabase))
     setUserId(auth.data.user?.id ?? null)
     setLoading(false)
   }, [supabase])
 
   useEffect(() => { fetchAll() }, [fetchAll])
 
+  const today = todayISO()
   const markets = useMemo(() => Array.from(new Set(rows.flatMap(r => r.markets))).sort(), [rows])
   const orgs = useMemo(() => Array.from(new Set(rows.map(r => r.crm_organizations?.name).filter((n): n is string => !!n))).sort(), [rows])
 
@@ -87,12 +95,15 @@ function ContactsInner() {
       (type === 'all' || r.types.includes(type)) &&
       (!needle || [r.full_name, r.crm_organizations?.name, r.email, r.phone].some(v => v?.toLowerCase().includes(needle))) &&
       (market === 'all' || r.markets.includes(market)) &&
-      (rel === 'all' || r.relationship === rel))
+      (rel === 'all' || r.relationship === rel) &&
+      (tab !== 'due' || touchDue(r, cadence, today)))
     const t = (s: string | null) => (s ? Date.parse(s) : 0)
+    if (tab === 'due') return list.sort((a, b) => daysOverdue(b, cadence, today) - daysOverdue(a, cadence, today))
     if (sort === 'last_contact') list.sort((a, b) => t(b.last_contact_at) - t(a.last_contact_at))
     if (sort === 'quiet') list.sort((a, b) => t(a.last_contact_at) - t(b.last_contact_at))
     return list
-  }, [rows, type, q, market, rel, sort])
+  }, [rows, type, tab, q, market, rel, sort, cadence, today])
+  const dueCount = useMemo(() => rows.filter(r => touchDue(r, cadence, today)).length, [rows, cadence, today])
 
   if (schemaGap) return (
     <div className="p-6 max-w-3xl mx-auto">
@@ -116,8 +127,9 @@ function ContactsInner() {
         {TABS.map(t => (
           <button key={t.value} onClick={() => setType(t.value)}
             className={cn('px-3 py-2 text-sm whitespace-nowrap border-b-2 -mb-px',
-              type === t.value ? 'border-slate-900 text-slate-900 font-medium' : 'border-transparent text-slate-500 hover:text-slate-800')}>
-            {t.label}
+              tab === t.value ? 'border-slate-900 text-slate-900 font-medium' : 'border-transparent text-slate-500 hover:text-slate-800')}>
+            {t.value === 'due' && <PhoneCall size={12} className="inline mr-1 -mt-0.5" />}{t.label}
+            {t.value === 'due' && dueCount > 0 && <span className="ml-1 text-xs text-amber-700">{dueCount}</span>}
           </button>
         ))}
       </div>
@@ -154,6 +166,7 @@ function ContactsInner() {
                 <th className="px-4 py-2 font-medium">Relationship</th>
                 <th className="px-4 py-2 font-medium text-right">Deals</th>
                 <th className="px-4 py-2 font-medium">Last contact</th>
+                <th className="px-4 py-2 font-medium">Next touch</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
@@ -175,10 +188,20 @@ function ContactsInner() {
                   <td className="px-4 py-2"><RelationshipBadge value={c.relationship} /></td>
                   <td className="px-4 py-2 text-right tabular-nums">{(c.listed?.[0]?.count ?? 0) + (c.deal_contacts?.[0]?.count ?? 0)}</td>
                   <td className="px-4 py-2 text-xs text-slate-600">{lastContactLabel(c.last_contact_at)}</td>
+                  <td className="px-4 py-2 text-xs">
+                    {(() => {
+                      const due = nextTouchDue(c, cadence)
+                      if (!due) return <span className="text-slate-400">—</span>
+                      const late = daysOverdue(c, cadence, today)
+                      return <span className={late > 0 || due === today ? 'text-amber-700' : 'text-slate-600'}>
+                        {late > 0 ? `${late} days overdue` : due === today ? 'Today' : formatDateShort(due)}
+                      </span>
+                    })()}
+                  </td>
                 </tr>
               ))}
               {visible.length === 0 && (
-                <tr><td colSpan={6} className="px-4 py-6 text-center text-sm text-slate-400">No contacts match these filters.</td></tr>
+                <tr><td colSpan={7} className="px-4 py-6 text-center text-sm text-slate-400">No contacts match these filters.</td></tr>
               )}
             </tbody>
           </table>

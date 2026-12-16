@@ -1,10 +1,15 @@
 'use client'
 
 // Underwriting on the deal page: a quick year 2 cash-on-cash calculator
-// that runs from the OM numbers, plus a place to record the result of a
-// full model, an IC case or the broker's pro forma. One version is
-// "current"; the database copies its year 2 CoC, cap rate and equity to
-// the deal, and the page re-runs the buy-box screen.
+// that runs from the OM numbers, a template full underwrite drafted from
+// the deal room's rent roll, T12 and OM, and a place to record the result
+// of a full model, an IC case or the broker's pro forma. One version is
+// "current"; the database copies its year 2 CoC, cap rate, equity and max
+// price to the deal, and the page re-runs the buy-box screen.
+//
+// A template is a draft: it can't be current and doesn't open the LOI
+// until someone reviews the numbers and marks it reviewed. Every offer
+// waits on a reviewed full underwrite.
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { format, parseISO } from 'date-fns'
@@ -16,7 +21,9 @@ import { toast } from '@/components/ui/toast'
 import { loadBuyBoxes, loadUwDefaults, hurdleFrom, parseMoney } from '@/lib/acquisitions/data'
 import { FALLBACK_UW_DEFAULTS, missingInputs, runQuickUw, type UwDefaults, type UwInputs, type UwOutputs } from '@/lib/acquisitions/underwriting'
 import { UW_KINDS, labelOf, type UwKind } from '@/lib/acquisitions/vocab'
-import { Calculator, ExternalLink, FileSpreadsheet, Star, Trash2 } from 'lucide-react'
+import { Calculator, CheckCircle2, Download, ExternalLink, FileSpreadsheet, FileUp, Loader2, Sparkles, Star, Trash2 } from 'lucide-react'
+import { downloadTemplate, readTemplateInputs, type TemplateInputs } from '@/lib/acquisitions/template-uw'
+import { extractDeal } from '@/lib/acquisitions/extract'
 
 type DealBasics = { id: string; name: string; units: number | null; asking_price: number | null }
 
@@ -32,7 +39,8 @@ export function UnderwritingSection({ deal, userId, onCurrentChanged }: {
   const [rows, setRows] = useState<DealUnderwriting[]>([])
   const [hurdle, setHurdle] = useState(6)
   const [defaults, setDefaults] = useState<UwDefaults>(FALLBACK_UW_DEFAULTS)
-  const [open, setOpen] = useState<null | 'quick' | 'model'>(null)
+  const [open, setOpen] = useState<null | 'quick' | 'model' | 'template'>(null)
+  const [reviewing, setReviewing] = useState<DealUnderwriting | null>(null)
   const [missing, setMissing] = useState(false)
 
   const load = useCallback(async () => {
@@ -52,6 +60,7 @@ export function UnderwritingSection({ deal, userId, onCurrentChanged }: {
   const current = rows.find(r => r.is_current) ?? null
 
   async function makeCurrent(r: DealUnderwriting) {
+    if (r.status === 'draft') { setReviewing(r); return }
     const { error } = await supabase.from('deal_underwritings').update({ is_current: true }).eq('id', r.id)
     if (error) { toast('Could not update', { tone: 'error' }); return }
     await load()
@@ -67,14 +76,17 @@ export function UnderwritingSection({ deal, userId, onCurrentChanged }: {
   if (missing) return null
 
   return (
-    <section className="card p-4">
+    <section id="underwriting" className="card p-4 scroll-mt-4">
       <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
         <h2 className="text-sm font-semibold text-slate-900">Underwriting</h2>
         <div className="flex items-center gap-3">
           <button onClick={() => setOpen('quick')} className="text-xs text-blue-600 hover:underline flex items-center gap-1"><Calculator size={12} />Quick underwrite</button>
+          <button onClick={() => setOpen('template')} className="text-xs text-blue-600 hover:underline flex items-center gap-1"><Sparkles size={12} />Template from documents</button>
           <button onClick={() => setOpen('model')} className="text-xs text-blue-600 hover:underline flex items-center gap-1"><FileSpreadsheet size={12} />Record a model</button>
         </div>
       </div>
+
+      <FullUwBanner rows={rows} onReview={setReviewing} />
 
       {current ? (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3">
@@ -102,6 +114,9 @@ export function UnderwritingSection({ deal, userId, onCurrentChanged }: {
                 <Star size={12} fill={r.is_current ? 'currentColor' : 'none'} />
               </button>
               <span className="font-medium text-slate-700">{r.label || labelOf(UW_KINDS, r.kind)}</span>
+              {(r.kind === 'full' || r.kind === 'ic') && (r.status === 'draft'
+                ? <button onClick={() => setReviewing(r)} className="rounded px-1.5 py-0.5 text-[10px] font-medium border border-amber-300 text-amber-700 hover:bg-amber-50">Draft · review</button>
+                : <span className="rounded px-1.5 py-0.5 text-[10px] font-medium border border-green-300 text-green-700">Reviewed{r.reviewed_at ? ` ${format(parseISO(r.reviewed_at), 'MMM d')}` : ''}</span>)}
               <span className="text-slate-500">{format(parseISO(r.created_at), 'MMM d')}</span>
               <span className="text-slate-600 tabular-nums">
                 {r.purchase_price != null && <>{formatCurrency(r.purchase_price, true)} · </>}
@@ -125,6 +140,20 @@ export function UnderwritingSection({ deal, userId, onCurrentChanged }: {
           previous={rows.find(r => r.kind === 'quick') ?? null}
           onClose={() => setOpen(null)}
           onSaved={async coc => { setOpen(null); await load(); await onCurrentChanged(coc) }} />
+      )}
+      {open === 'template' && (
+        <TemplateModal deal={deal} onClose={() => setOpen(null)}
+          onDrafted={async id => {
+            setOpen(null)
+            await load()
+            const { data } = await supabase.from('deal_underwritings').select('*').eq('id', id).maybeSingle()
+            if (data) setReviewing(data as DealUnderwriting)
+          }} />
+      )}
+      {reviewing && (
+        <ReviewModal deal={deal} row={reviewing} defaults={defaults} hurdle={hurdle} userId={userId}
+          onClose={() => setReviewing(null)}
+          onSaved={async (coc, reviewed) => { setReviewing(null); await load(); if (reviewed) await onCurrentChanged(coc) }} />
       )}
       {open === 'model' && (
         <ModelResultModal deal={deal} userId={userId}
@@ -203,7 +232,7 @@ function fromForm(f: FormState): UwInputs | null {
   }
 }
 
-function QuickUwModal({ deal, defaults, hurdle, userId, previous, onClose, onSaved }: {
+export function QuickUwModal({ deal, defaults, hurdle, userId, previous, onClose, onSaved }: {
   deal: DealBasics
   defaults: UwDefaults
   hurdle: number
@@ -221,6 +250,31 @@ function QuickUwModal({ deal, defaults, hurdle, userId, previous, onClose, onSav
   const [notes, setNotes] = useState('')
   const [showAssumptions, setShowAssumptions] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [reading, setReading] = useState(false)
+  const [readNote, setReadNote] = useState('')
+
+  // Fill price, units, rent and expenses from an OM, rent roll summary or T12.
+  async function fillFrom(file: File) {
+    setReading(true)
+    const res = await extractDeal({ file })
+    setReading(false)
+    if (res.error || !res.facts) { toast(res.error ?? 'Could not read that', { tone: 'error' }); return }
+    const f = res.facts
+    const units = f.units ?? (form.units ? Number(form.units) : null)
+    setForm(prev => ({
+      ...prev,
+      purchase_price: prev.purchase_price || (f.asking_price != null ? String(f.asking_price) : ''),
+      units: prev.units || (f.units != null ? String(f.units) : ''),
+      avg_rent: f.avg_rent != null ? String(Math.round(f.avg_rent)) : prev.avg_rent,
+      opex_annual: f.opex_annual != null ? String(Math.round(f.opex_annual)) : prev.opex_annual,
+      other_income_per_unit: f.other_income_annual != null && units ? String(Math.round(f.other_income_annual / units / 12)) : prev.other_income_per_unit,
+    }))
+    const bits = [
+      f.avg_rent != null && 'in-place rent', f.opex_annual != null && 'T12 expenses', f.other_income_annual != null && 'other income',
+    ].filter(Boolean)
+    setReadNote(bits.length ? `Filled ${bits.join(', ')} from ${file.name}. Check them against the document.` : `Nothing usable in ${file.name}; enter the numbers by hand.`)
+    if (!notes) setNotes(`From ${file.name}`)
+  }
 
   const inputs = fromForm(form)
   const out: UwOutputs | null = inputs ? runQuickUw(inputs, hurdle) : null
@@ -250,6 +304,13 @@ function QuickUwModal({ deal, defaults, hurdle, userId, previous, onClose, onSav
     <Modal title={`Quick underwrite: ${deal.name}`} onClose={onClose} maxWidth="3xl">
       <div className="p-6 grid gap-6 md:grid-cols-2">
         <div className="space-y-3">
+          <label className="btn-secondary w-fit cursor-pointer">
+            {reading ? <Loader2 size={14} className="animate-spin" /> : <FileUp size={14} />}
+            {reading ? 'Reading…' : 'Fill from OM or T12 (PDF)'}
+            <input type="file" accept="application/pdf" className="hidden" disabled={reading}
+              onChange={e => { const f = e.target.files?.[0]; if (f) void fillFrom(f); e.target.value = '' }} />
+          </label>
+          {readNote && <p className="text-xs text-slate-500">{readNote}</p>}
           <Field label="Purchase price" value={form.purchase_price} onChange={set('purchase_price')} placeholder="e.g. 3.6M" />
           <Field label="Units" value={form.units} onChange={set('units')} inputMode="numeric" />
           <Field label="Average in-place rent per unit per month" value={form.avg_rent} onChange={set('avg_rent')} placeholder="e.g. 1,100" />
@@ -348,7 +409,7 @@ function ModelResultModal({ deal, userId, onClose, onSaved }: {
   const supabase = useMemo(() => createClient(), [])
   const [f, setF] = useState({
     kind: 'full' as UwKind, label: '', price: deal.asking_price != null ? String(deal.asking_price) : '',
-    noi_y1: '', coc: '', cap: '', dscr: '', equity: '', irr: '', em: '', url: '', notes: '', current: true,
+    noi_y1: '', coc: '', cap: '', dscr: '', equity: '', irr: '', em: '', max: '', url: '', notes: '', current: true,
   })
   const num = (v: string) => { const n = Number(v.replace(/[%x,$\s]/gi, '')); return v.trim() && Number.isFinite(n) ? n : null }
 
@@ -361,6 +422,9 @@ function ModelResultModal({ deal, userId, onClose, onSaved }: {
       year2_coc: coc, going_in_cap: num(f.cap), dscr: num(f.dscr), equity_required: parseMoney(f.equity),
       irr: num(f.irr), equity_multiple: num(f.em),
       model_url: f.url.trim() || null, notes: f.notes.trim() || null,
+      outputs: (parseMoney(f.max) != null ? { max_price_at_hurdle: parseMoney(f.max) } : {}) as Json,
+      // A model you built and recorded yourself counts as reviewed.
+      status: 'reviewed', source: 'manual', reviewed_by: userId, reviewed_at: new Date().toISOString(),
       is_current: f.current, created_by: userId,
     })
     if (error) { toast('Could not save', { tone: 'error' }); return }
@@ -387,6 +451,7 @@ function ModelResultModal({ deal, userId, onClose, onSaved }: {
           <div><label className="label">Equity needed</label><input value={f.equity} onChange={set('equity')} className="input" /></div>
           <div><label className="label">IRR (%)</label><input value={f.irr} onChange={set('irr')} className="input" inputMode="decimal" /></div>
           <div><label className="label">Equity multiple</label><input value={f.em} onChange={set('em')} className="input" inputMode="decimal" /></div>
+          <div><label className="label">Max price at our hurdle</label><input value={f.max} onChange={set('max')} className="input" placeholder="Sets the LOI price" /></div>
         </div>
         <div><label className="label">Link to the model</label><input value={f.url} onChange={set('url')} className="input" placeholder="https://…" /></div>
         <div><label className="label">Note</label><input value={f.notes} onChange={set('notes')} className="input" /></div>
@@ -399,6 +464,235 @@ function ModelResultModal({ deal, userId, onClose, onSaved }: {
           <button type="submit" className="btn-primary">Save</button>
         </div>
       </form>
+    </Modal>
+  )
+}
+
+// ── Full underwrite status ───────────────────────────────────
+
+function FullUwBanner({ rows, onReview }: { rows: DealUnderwriting[]; onReview: (r: DealUnderwriting) => void }) {
+  const full = rows.filter(r => r.kind === 'full' || r.kind === 'ic')
+  const reviewed = full.find(r => r.status === 'reviewed')
+  const draft = full.find(r => r.status === 'draft')
+  if (reviewed) {
+    return (
+      <div className="mb-3 flex items-center gap-2 rounded-lg border border-green-200 px-3 py-2 text-xs text-green-800">
+        <CheckCircle2 size={13} />Full underwrite reviewed. The LOI can be drafted from it.
+      </div>
+    )
+  }
+  return (
+    <div className="mb-3 flex items-center gap-2 rounded-lg border border-amber-200 px-3 py-2 text-xs text-amber-800 flex-wrap">
+      {draft ? (
+        <>A template underwrite is drafted and waits on review before an LOI.
+          <button onClick={() => onReview(draft)} className="font-medium underline">Review it</button></>
+      ) : (
+        <>No full underwrite yet. Add the rent roll, T12 and OM in the deal room, then use Template from documents, or record your own model.</>
+      )}
+    </div>
+  )
+}
+
+// ── Template from documents ──────────────────────────────────
+
+type DocPick = { id: string; title: string; doc_type: string; file_path: string | null; created_at: string }
+const PRESELECT = ['rent_roll', 't12', 'om', 'financials']
+
+function TemplateModal({ deal, onClose, onDrafted }: {
+  deal: DealBasics
+  onClose: () => void
+  onDrafted: (id: string) => void | Promise<void>
+}) {
+  const supabase = useMemo(() => createClient(), [])
+  const [docs, setDocs] = useState<DocPick[] | null>(null)
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    void (async () => {
+      const { data } = await supabase.from('deal_documents').select('id, title, doc_type, file_path, created_at')
+        .eq('deal_id', deal.id).not('file_path', 'is', null).order('created_at', { ascending: false })
+      const list = (data ?? []) as DocPick[]
+      setDocs(list)
+      // The newest of each kind that a template reads.
+      const pre = new Set<string>()
+      for (const t of PRESELECT) { const d = list.find(x => x.doc_type === t); if (d) pre.add(d.id) }
+      setPicked(pre)
+    })()
+  }, [supabase, deal.id])
+
+  async function run() {
+    setBusy(true)
+    const res = await fetch('/api/acquisitions/template-uw', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deal_id: deal.id, document_ids: Array.from(picked) }),
+    })
+    const body = await res.json().catch(() => ({}))
+    setBusy(false)
+    if (!res.ok || !body.id) { toast(body.error ?? 'Could not build the template', { tone: 'error' }); return }
+    toast('Template drafted. Review the numbers before it counts.')
+    await onDrafted(String(body.id))
+  }
+
+  const toggle = (id: string) => setPicked(p => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n })
+
+  return (
+    <Modal title={`Template underwrite: ${deal.name}`} onClose={onClose} maxWidth="xl">
+      <div className="p-6 space-y-3">
+        <p className="text-sm text-slate-600">
+          Pick the rent roll, T12 and OM to read. You get a draft full underwrite and an Excel template with live formulas to refine.
+          It counts only after you review it and mark it reviewed.
+        </p>
+        {docs == null ? <div className="text-sm text-slate-400">Loading…</div>
+          : docs.length === 0 ? <div className="text-sm text-slate-500">No files in the deal room yet. Add the rent roll, T12 and OM there first.</div>
+          : (
+            <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+              {docs.map(d => (
+                <li key={d.id} className="px-3 py-2 flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={picked.has(d.id)} onChange={() => toggle(d.id)} disabled={!picked.has(d.id) && picked.size >= 6} />
+                  <span className="text-slate-800">{d.title}</span>
+                  <span className="text-xs text-slate-400">{d.doc_type.replace('_', ' ')} · {format(parseISO(d.created_at), 'MMM d')}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        <p className="text-xs text-slate-500">PDF, Excel and CSV files work. Up to six at once. Reading takes a minute or two.</p>
+        <div className="flex justify-end gap-2">
+          <button onClick={onClose} className="btn-secondary">Cancel</button>
+          <button onClick={() => void run()} disabled={busy || picked.size === 0} className="btn-primary">
+            {busy ? <><Loader2 size={14} className="animate-spin" />Reading…</> : <><Sparkles size={14} />Draft the template</>}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+// ── Review a draft full underwrite ───────────────────────────
+
+function ReviewModal({ deal, row, defaults, hurdle, userId, onClose, onSaved }: {
+  deal: DealBasics
+  row: DealUnderwriting
+  defaults: UwDefaults
+  hurdle: number
+  userId: string | null
+  onClose: () => void
+  onSaved: (year2Coc: number | null, reviewed: boolean) => void | Promise<void>
+}) {
+  const supabase = useMemo(() => createClient(), [])
+  const tpl = readTemplateInputs(row.inputs)
+  const prev = row.inputs && typeof row.inputs === 'object' && !Array.isArray(row.inputs) ? row.inputs as Partial<UwInputs> : null
+  const [form, setForm] = useState<FormState>(() => toForm(defaults, deal, prev))
+  const [modelUrl, setModelUrl] = useState(row.model_url ?? '')
+  const [notes, setNotes] = useState(row.notes ?? '')
+  const [saving, setSaving] = useState(false)
+  const set = (k: keyof UwInputs) => (e: React.ChangeEvent<HTMLInputElement>) => setForm(f => ({ ...f, [k]: e.target.value }))
+
+  const inputs = fromForm(form)
+  const out = inputs ? runQuickUw(inputs, hurdle) : null
+  const need = inputs ? missingInputs(inputs) : ['price', 'units', 'average rent']
+  const merged: TemplateInputs | null = inputs && tpl ? { ...inputs, rentable_sf: tpl.rentable_sf, commercial_sf: tpl.commercial_sf, template: tpl.template } : null
+
+  async function save(markReviewed: boolean) {
+    if (!inputs || !out) { toast(`Add ${need.join(', ')} first`, { tone: 'error' }); return }
+    const url = modelUrl.trim()
+    if (url && !/^https?:\/\//.test(url)) { toast('Links start with https://', { tone: 'error' }); return }
+    if (markReviewed && !window.confirm('Mark this full underwrite reviewed? It becomes the current underwriting and the LOI can be drafted from it.')) return
+    setSaving(true)
+    const { error } = await supabase.from('deal_underwritings').update({
+      inputs: (merged ?? { ...(prev ?? {}), ...inputs }) as unknown as Json, outputs: out as unknown as Json,
+      purchase_price: inputs.purchase_price, noi_y1: Math.round(out.noi_y1), noi_y2: Math.round(out.noi_y2),
+      year2_coc: out.year2_coc, going_in_cap: out.going_in_cap, dscr: out.dscr_y2, equity_required: Math.round(out.equity_required),
+      model_url: url || null, notes: notes.trim() || null,
+      ...(markReviewed ? { status: 'reviewed' as const, is_current: true, reviewed_by: userId } : {}),
+    }).eq('id', row.id)
+    setSaving(false)
+    if (error) { toast('Could not save', { tone: 'error' }); return }
+    toast(markReviewed ? 'Reviewed. This is now the current underwriting.' : 'Saved as a draft')
+    await onSaved(out.year2_coc, markReviewed)
+  }
+
+  const tone = out ? (out.year2_coc >= hurdle ? 'text-green-700' : out.year2_coc >= hurdle - 1 ? 'text-amber-600' : 'text-red-600') : 'text-slate-400'
+  const flags = tpl?.template.flags ?? []
+
+  return (
+    <Modal title={`Review the full underwrite: ${deal.name}`} onClose={onClose} maxWidth="3xl">
+      <div className="p-6 grid gap-6 md:grid-cols-2">
+        <div className="space-y-3">
+          {flags.length > 0 && (
+            <div className="rounded-lg border border-amber-200 px-3 py-2">
+              <div className="text-xs font-medium text-amber-800 mb-1">Check before marking reviewed</div>
+              <ul className="text-xs text-slate-700 space-y-0.5 list-disc pl-4">{flags.map((f, i) => <li key={i}>{f}</li>)}</ul>
+            </div>
+          )}
+          {tpl && (
+            <p className="text-xs text-slate-500">
+              Read from {tpl.template.sources.join(', ') || 'the documents'}.
+              {tpl.template.occupancy_pct != null && <> Occupancy {tpl.template.occupancy_pct}%.</>}
+              {tpl.template.avg_market_rent != null && <> Market rent {formatCurrency(Math.round(tpl.template.avg_market_rent))}.</>}
+            </p>
+          )}
+          <Field label="Purchase price" value={form.purchase_price} onChange={set('purchase_price')} />
+          <Field label="Units" value={form.units} onChange={set('units')} inputMode="numeric" />
+          <Field label="Average in-place rent per unit per month" value={form.avg_rent} onChange={set('avg_rent')} />
+          <Field label="Operating expenses per year, adjusted for us" value={form.opex_annual} onChange={set('opex_annual')} />
+          <Field label="Upfront capex, paid with equity" value={form.upfront_capex} onChange={set('upfront_capex')} />
+          <div className="grid grid-cols-2 gap-2">
+            {ASSUMPTIONS.map(a => (
+              <Field key={a.key} small label={a.label + (a.suffix ? ` (${a.suffix})` : '')} value={form[a.key]} onChange={set(a.key)} />
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          {!out ? <p className="text-sm text-slate-500">Add {need.join(', ')} to see the numbers.</p> : (
+            <>
+              <div className="rounded-xl bg-slate-50 p-4">
+                <div className="text-xs text-slate-500">Year 2 cash-on-cash</div>
+                <div className={cn('text-3xl font-semibold tabular-nums', tone)}>{out.year2_coc.toFixed(2)}%</div>
+                <div className="text-xs text-slate-500 mt-1">
+                  Hurdle {hurdle}%.{' '}
+                  {out.max_price_at_hurdle != null
+                    ? <>Max price at the hurdle: <span className="font-medium text-slate-800">{formatCurrency(out.max_price_at_hurdle)}</span></>
+                    : 'No price meets it at these assumptions.'}
+                </div>
+              </div>
+              <table className="w-full text-xs">
+                <tbody className="divide-y divide-slate-50">
+                  <Line k="Effective income, year 1" v={formatCurrency(Math.round(out.egi_y1))} />
+                  <Line k="Expenses, year 1" v={formatCurrency(Math.round(out.opex_y1))} />
+                  <Line k="NOI year 1 / year 2" v={`${formatCurrency(Math.round(out.noi_y1))} / ${formatCurrency(Math.round(out.noi_y2))}`} />
+                  <Line k="Going-in cap rate" v={pct(out.going_in_cap)} />
+                  <Line k="Debt service, year 2" v={formatCurrency(Math.round(out.debt_service_y2))} />
+                  <Line k="Equity needed" v={formatCurrency(Math.round(out.equity_required))} />
+                  <Line k="DSCR, year 2" v={out.dscr_y2 != null ? out.dscr_y2.toFixed(2) : '—'} />
+                </tbody>
+              </table>
+            </>
+          )}
+          {merged && (
+            <button type="button" onClick={() => downloadTemplate(deal.name, merged, hurdle)} className="btn-secondary">
+              <Download size={14} />Download the Excel template
+            </button>
+          )}
+          <div>
+            <label className="label">Link to the refined model (optional)</label>
+            <input value={modelUrl} onChange={e => setModelUrl(e.target.value)} className="input" placeholder="https://…" />
+          </div>
+          <div>
+            <label className="label">Review note</label>
+            <input value={notes} onChange={e => setNotes(e.target.value)} className="input" placeholder="What you changed and why" />
+          </div>
+        </div>
+      </div>
+      <div className="px-6 pb-6 flex items-center justify-between gap-3 flex-wrap">
+        <p className="text-xs text-slate-500">Refine in Excel if you like, then carry the final numbers back here. Marking it reviewed opens the LOI.</p>
+        <div className="flex gap-2">
+          <button onClick={onClose} className="btn-secondary">Close</button>
+          <button onClick={() => void save(false)} disabled={saving} className="btn-secondary">Save draft</button>
+          <button onClick={() => void save(true)} disabled={saving || !out} className="btn-primary"><CheckCircle2 size={14} />Mark reviewed</button>
+        </div>
+      </div>
     </Modal>
   )
 }
