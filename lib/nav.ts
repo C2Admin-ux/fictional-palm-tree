@@ -52,7 +52,7 @@ export function modeOf(pathname: string): AppMode {
 
 export const ACQ_NAV_ITEMS: NavItem[] = [
   { href: '/acquisitions',          label: 'Pipeline', icon: Kanban },
-  { href: '/acquisitions/brokers',  label: 'Brokers',  icon: Users },
+  { href: '/acquisitions/contacts', label: 'Contacts', icon: Users },
   { href: '/acquisitions/activity', label: 'Activity', icon: MessagesSquare },
   { href: '/acquisitions/buy-box',  label: 'Buy box',  icon: Target },
 ]

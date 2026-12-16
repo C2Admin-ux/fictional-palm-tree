@@ -19,9 +19,9 @@ import { Building2, Briefcase } from 'lucide-react'
 // href (NAV_ITEMS order already matches: Dashboard, Tasks, Inspections).
 const TAB_HREFS = ['/dashboard', '/tasks', '/inspections']
 const TABS = NAV_ITEMS.filter(n => TAB_HREFS.includes(n.href))
-// Acquisitions mode: Pipeline, Brokers, Activity; the fourth button
+// Acquisitions mode: Pipeline, Contacts, Activity; the fourth button
 // opens the drawer, which lists live deals in that mode.
-const ACQ_TAB_HREFS = ['/acquisitions', '/acquisitions/brokers', '/acquisitions/activity']
+const ACQ_TAB_HREFS = ['/acquisitions', '/acquisitions/contacts', '/acquisitions/activity']
 const ACQ_TABS = ACQ_NAV_ITEMS.filter(n => ACQ_TAB_HREFS.includes(n.href))
 
 export function BottomTabBar({ onToggleProperties, mode = 'asset' }: {

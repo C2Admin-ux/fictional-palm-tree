@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { isCronRequest, isValidCronToken, unauthorized } from '@/lib/api-auth'
 import { createAdminClient } from '@/lib/supabase/server'
 import { loadBuyBoxes, screenFields } from '@/lib/acquisitions/data'
-import { ACTIVITY_KINDS, DEAL_SOURCES } from '@/lib/acquisitions/vocab'
+import { ACTIVITY_KINDS, CONTACT_TYPES, DEAL_SOURCES, type ContactType } from '@/lib/acquisitions/vocab'
 
 // Intake for the Acquisitions module: the door automations come in by.
 // A Gmail Apps Script, a listing-digest parser or any later workflow
@@ -14,16 +14,19 @@ import { ACTIVITY_KINDS, DEAL_SOURCES } from '@/lib/acquisitions/vocab'
 //
 // Two kinds of item, both idempotent on external_id:
 //
-//   { type: 'activity', external_id, from_email, from_name?, direction?,
-//     kind?, subject?, body?, occurred_at?, deal_id? }
-//     → logs a broker email/call. The broker is matched on email, or
-//       added as a new broker when unknown. → { activity_id, broker_id }
+//   { type: 'activity', external_id, from_email, from_name?, contact_type?,
+//     direction?, kind?, subject?, body?, occurred_at?, deal_id? }
+//     → logs an email/call with a contact (broker, investor, equity
+//       partner, lender…). The contact is matched on email, or added when
+//       unknown with contact_type as its type (broker if not given).
+//       → { activity_id, contact_id }
 //
 //   { type: 'listing', external_id, name, address?, city?, state?,
 //     market?, units?, asking_price?, town_population?, listing_url?,
 //     source?, broker_email?, broker_name?, notes? }
 //     → adds a deal at New, screened against the buy box, linked to its
-//       broker. → { deal_id, buy_box_fit }
+//       listing broker (matched or added as a contact, tagged broker).
+//       → { deal_id, buy_box_fit, broker_id }
 //
 // Duplicate external_id → { duplicate: true, id } with status 200.
 // Writing a row fires the acq_events outbox (deal.created,
@@ -72,36 +75,49 @@ export async function POST(req: NextRequest) {
   }
 }
 
-/** Find a broker by email, or add one. Returns null when no usable email. */
-async function brokerFor(admin: Admin, email: string | null, name: string | null): Promise<string | null> {
+const asContactType = (v: unknown): ContactType | null =>
+  CONTACT_TYPES.some(t => t.value === v) ? v as ContactType : null
+
+/**
+ * Find a contact by email, or add one with `type`. When `ensureType` is
+ * set, an existing contact gains that type if it lacks it (a known
+ * investor who lists a deal becomes a broker too). Returns null when
+ * there's no usable email.
+ */
+async function contactFor(admin: Admin, email: string | null, name: string | null, type: ContactType, ensureType = false): Promise<string | null> {
   const e = email?.toLowerCase() ?? null
   if (!isEmail(e)) return null
-  const { data: found } = await admin.from('brokers').select('id').ilike('email', likeExact(e)).maybeSingle()
-  if (found) return found.id
-  const { data: made, error } = await admin.from('brokers')
-    .insert({ full_name: name || e.split('@')[0], email: e, relationship: 'new', markets: [] })
+  const { data: found } = await admin.from('crm_contacts').select('id, types').ilike('email', likeExact(e)).maybeSingle()
+  if (found) {
+    if (ensureType && !found.types.includes(type)) {
+      await admin.from('crm_contacts').update({ types: [...found.types, type] }).eq('id', found.id)
+    }
+    return found.id
+  }
+  const { data: made, error } = await admin.from('crm_contacts')
+    .insert({ full_name: name || e.split('@')[0], email: e, types: [type], relationship: 'new', markets: [] })
     .select('id').single()
   if (made) return made.id
   // Lost a race with another insert of the same email: read it back.
   if (error?.code === '23505') {
-    const { data } = await admin.from('brokers').select('id').ilike('email', likeExact(e)).maybeSingle()
+    const { data } = await admin.from('crm_contacts').select('id').ilike('email', likeExact(e)).maybeSingle()
     return data?.id ?? null
   }
-  throw new Error(`broker insert failed: ${error?.message}`)
+  throw new Error(`contact insert failed: ${error?.message}`)
 }
 
 async function ingestActivity(admin: Admin, p: Payload, externalId: string) {
-  const { data: dup } = await admin.from('acq_activities').select('id').eq('external_id', externalId).maybeSingle()
+  const { data: dup } = await admin.from('crm_activities').select('id').eq('external_id', externalId).maybeSingle()
   if (dup) return NextResponse.json({ success: true, duplicate: true, id: dup.id })
 
-  const brokerId = await brokerFor(admin, str(p.from_email, 320), str(p.from_name, 200))
+  const contactId = await contactFor(admin, str(p.from_email, 320), str(p.from_name, 200), asContactType(p.contact_type) ?? 'broker')
   const dealIdIn = str(p.deal_id, 64)
   let dealId: string | null = null
   if (dealIdIn) {
     const { data } = await admin.from('deals').select('id').eq('id', dealIdIn).maybeSingle()
     dealId = data?.id ?? null
   }
-  if (!brokerId && !dealId) {
+  if (!contactId && !dealId) {
     return NextResponse.json({ error: 'from_email (a valid address) or a known deal_id is required' }, { status: 400 })
   }
 
@@ -113,9 +129,9 @@ async function ingestActivity(admin: Admin, p: Payload, externalId: string) {
     return NextResponse.json({ error: 'occurred_at must be a parseable date string' }, { status: 400 })
   }
 
-  const { data, error } = await admin.from('acq_activities').insert({
+  const { data, error } = await admin.from('crm_activities').insert({
     external_id: externalId,
-    broker_id: brokerId,
+    contact_id: contactId,
     deal_id: dealId,
     kind: kind as (typeof ACTIVITY_KINDS)[number]['value'],
     direction,
@@ -125,11 +141,11 @@ async function ingestActivity(admin: Admin, p: Payload, externalId: string) {
     source: 'gmail',
   }).select('id').single()
   if (error?.code === '23505') {
-    const { data: d } = await admin.from('acq_activities').select('id').eq('external_id', externalId).maybeSingle()
+    const { data: d } = await admin.from('crm_activities').select('id').eq('external_id', externalId).maybeSingle()
     return NextResponse.json({ success: true, duplicate: true, id: d?.id ?? null })
   }
   if (error || !data) throw new Error(`activity insert failed: ${error?.message}`)
-  return NextResponse.json({ success: true, activity_id: data.id, broker_id: brokerId, deal_id: dealId })
+  return NextResponse.json({ success: true, activity_id: data.id, contact_id: contactId, deal_id: dealId })
 }
 
 async function ingestListing(admin: Admin, p: Payload, externalId: string) {
@@ -150,7 +166,7 @@ async function ingestListing(admin: Admin, p: Payload, externalId: string) {
     market: str(p.market, 100),
     town_population: num(p.town_population) != null ? Math.round(num(p.town_population)!) : null,
   }
-  const brokerId = await brokerFor(admin, str(p.broker_email, 320), str(p.broker_name, 200))
+  const brokerId = await contactFor(admin, str(p.broker_email, 320), str(p.broker_name, 200), 'broker', true)
 
   const { data, error } = await admin.from('deals').insert({
     name,

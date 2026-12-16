@@ -14,7 +14,8 @@ import {
   type DragEndEvent, type DragStartEvent,
 } from '@dnd-kit/core'
 import { createClient } from '@/lib/supabase/client'
-import type { Broker, Deal, UserProfile } from '@/lib/supabase/types'
+import type { Deal, UserProfile } from '@/lib/supabase/types'
+import { CONTACT_LITE_SELECT, type ContactLite } from '@/lib/acquisitions/contacts'
 import { cn, formatCurrency, formatDateShort, todayISO } from '@/lib/utils'
 import { FilterSelect } from '@/components/ui/select'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -30,7 +31,10 @@ import {
 } from '@/lib/acquisitions/vocab'
 import { Plus, Kanban, List, Briefcase, MessageSquarePlus } from 'lucide-react'
 
-type DealRow = Deal & { brokers: { id: string; full_name: string; firm: string | null } | null }
+// `broker` is the listing broker (deals.broker_id). Named FK because
+// deals and contacts are also linked through deal_contacts.
+const DEAL_ROW_SELECT = '*, broker:crm_contacts!deals_broker_id_fkey(id, full_name)'
+type DealRow = Deal & { broker: { id: string; full_name: string } | null }
 type View = 'board' | 'list'
 type StageFilter = 'live' | 'closed' | 'passed' | 'lost' | 'all'
 
@@ -49,7 +53,7 @@ function PipelineInner() {
   const view: View = params.get('view') === 'list' ? 'list' : 'board'
 
   const [deals, setDeals] = useState<DealRow[]>([])
-  const [brokers, setBrokers] = useState<Pick<Broker, 'id' | 'full_name' | 'firm'>[]>([])
+  const [contacts, setContacts] = useState<ContactLite[]>([])
   const [people, setPeople] = useState<Pick<UserProfile, 'id' | 'full_name'>[]>([])
   const [markets, setMarkets] = useState<string[]>([])
   const [userId, setUserId] = useState<string | null>(null)
@@ -63,9 +67,9 @@ function PipelineInner() {
   const [fStage, setFStage] = useState<StageFilter>('live')
 
   const fetchAll = useCallback(async () => {
-    const [dealRes, brokerRes, peopleRes, boxRes, auth] = await Promise.all([
-      supabase.from('deals').select('*, brokers(id, full_name, firm)').order('updated_at', { ascending: false }),
-      supabase.from('brokers').select('id, full_name, firm').order('full_name'),
+    const [dealRes, contactRes, peopleRes, boxRes, auth] = await Promise.all([
+      supabase.from('deals').select(DEAL_ROW_SELECT).order('updated_at', { ascending: false }),
+      supabase.from('crm_contacts').select(CONTACT_LITE_SELECT).order('full_name'),
       supabase.from('user_profiles').select('id, full_name').order('full_name'),
       supabase.from('acq_buy_boxes').select('markets'),
       supabase.auth.getUser(),
@@ -78,7 +82,7 @@ function PipelineInner() {
     }
     const rows = (dealRes.data ?? []) as unknown as DealRow[]
     setDeals(rows)
-    setBrokers((brokerRes.data ?? []) as Pick<Broker, 'id' | 'full_name' | 'firm'>[])
+    setContacts((contactRes.data ?? []) as unknown as ContactLite[])
     setPeople((peopleRes.data ?? []) as Pick<UserProfile, 'id' | 'full_name'>[])
     const m = new Set<string>()
     for (const b of (boxRes.data ?? []) as { markets: string[] }[]) b.markets.forEach(x => m.add(x))
@@ -193,12 +197,12 @@ function PipelineInner() {
       )}
 
       {showNew && (
-        <DealFormModal brokers={brokers} people={people} userId={userId} markets={markets} defaultStage={showNew}
+        <DealFormModal brokers={contacts.filter(c => c.types.includes('broker'))} people={people} userId={userId} markets={markets} defaultStage={showNew}
           onClose={() => setShowNew(null)}
           onSaved={d => { setShowNew(null); router.push(`/acquisitions/deals/${d.id}`) }} />
       )}
       {showLog && (
-        <LogActivityModal deals={deals.filter(d => LIVE_STAGES.includes(d.stage))} brokers={brokers} userId={userId}
+        <LogActivityModal deals={deals.filter(d => LIVE_STAGES.includes(d.stage))} contacts={contacts} userId={userId}
           onClose={() => setShowLog(false)}
           onSaved={() => { setShowLog(false); toast('Logged'); fetchAll() }} />
       )}
@@ -295,7 +299,7 @@ function Card({ deal, className }: { deal: DealRow; className?: string }) {
       </div>
       <div className="text-xs text-slate-500 truncate">
         {deal.price_per_unit ? `${formatCurrency(deal.price_per_unit)}/door` : deal.asking_price ? formatCurrency(deal.asking_price, true) : 'Unpriced'}
-        {deal.brokers ? ` · ${deal.brokers.full_name}` : ''}
+        {deal.broker ? ` · ${deal.broker.full_name}` : ''}
       </div>
       <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
         {deal.buy_box_fit !== 'unknown' && <FitBadge fit={deal.buy_box_fit} className="text-[10px]" />}
@@ -342,7 +346,7 @@ function DealList({ deals }: { deals: DealRow[] }) {
               <td className="px-3 py-2 text-right tabular-nums">{d.units ?? '—'}</td>
               <td className="px-3 py-2 text-right tabular-nums">{d.price_per_unit ? formatCurrency(d.price_per_unit) : '—'}</td>
               <td className="px-3 py-2"><FitBadge fit={d.buy_box_fit} /></td>
-              <td className="px-3 py-2 text-xs text-slate-600">{d.brokers?.full_name ?? '—'}</td>
+              <td className="px-3 py-2 text-xs text-slate-600">{d.broker?.full_name ?? '—'}</td>
               <td className="px-3 py-2 text-xs text-slate-600">
                 {d.next_step ?? '—'}{d.next_step_date ? ` · ${formatDateShort(d.next_step_date)}` : ''}
               </td>

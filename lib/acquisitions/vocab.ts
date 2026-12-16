@@ -1,5 +1,5 @@
 // Acquisitions vocabulary — the one place stage, source, pass-reason,
-// activity and relationship values get their labels. The CHECK
+// activity, contact and relationship values get their labels. The CHECK
 // constraints in supabase/migrations/0031_acquisitions.sql must list
 // the same values.
 
@@ -90,6 +90,67 @@ export const FIT_CLASS: Record<BuyBoxFit, string> = {
   near: 'border-amber-300 text-amber-700',
   miss: 'border-slate-200 text-slate-500',
   unknown: 'border-slate-200 text-slate-400',
+}
+
+// ── CRM ──────────────────────────────────────────────────────
+
+export const CONTACT_TYPES = [
+  { value: 'broker',         label: 'Broker' },
+  { value: 'investor',       label: 'Investor' },
+  { value: 'equity_partner', label: 'Equity partner' },
+  { value: 'lender',         label: 'Lender' },
+  { value: 'seller',         label: 'Seller' },
+  { value: 'attorney',       label: 'Attorney' },
+  { value: 'vendor',         label: 'Vendor' },
+  { value: 'other',          label: 'Other' },
+] as const
+export type ContactType = typeof CONTACT_TYPES[number]['value']
+
+/** Contact types the viewer role can't see (enforced in RLS, migration 0031). */
+export const CAPITAL_TYPES: ContactType[] = ['investor', 'equity_partner']
+
+export const ORG_KINDS = [
+  { value: 'brokerage',        label: 'Brokerage' },
+  { value: 'investment_firm',  label: 'Investment firm' },
+  { value: 'family_office',    label: 'Family office' },
+  { value: 'institution',      label: 'Institution' },
+  { value: 'lender',           label: 'Lender' },
+  { value: 'law_firm',         label: 'Law firm' },
+  { value: 'property_manager', label: 'Property manager' },
+  { value: 'other',            label: 'Other' },
+] as const
+export type OrgKind = typeof ORG_KINDS[number]['value']
+
+export const DEAL_CONTACT_ROLES = [
+  { value: 'listing_broker', label: 'Listing broker' },
+  { value: 'buyer_broker',   label: 'Buyer broker' },
+  { value: 'seller',         label: 'Seller' },
+  { value: 'equity_partner', label: 'Equity partner' },
+  { value: 'investor',       label: 'Investor' },
+  { value: 'lender',         label: 'Lender' },
+  { value: 'attorney',       label: 'Attorney' },
+  { value: 'other',          label: 'Other' },
+] as const
+export type DealContactRole = typeof DEAL_CONTACT_ROLES[number]['value']
+
+export const COMMITMENT_STATUSES = [
+  { value: 'interested',   label: 'Interested' },
+  { value: 'soft_circled', label: 'Soft-circled' },
+  { value: 'committed',    label: 'Committed' },
+  { value: 'funded',       label: 'Funded' },
+  { value: 'declined',     label: 'Declined' },
+] as const
+export type CommitmentStatus = typeof COMMITMENT_STATUSES[number]['value']
+
+/** The role a contact most likely plays on a deal, from their types. */
+export function defaultRoleFor(types: readonly string[]): DealContactRole {
+  if (types.includes('equity_partner')) return 'equity_partner'
+  if (types.includes('investor')) return 'investor'
+  if (types.includes('lender')) return 'lender'
+  if (types.includes('broker')) return 'buyer_broker'
+  if (types.includes('seller')) return 'seller'
+  if (types.includes('attorney')) return 'attorney'
+  return 'other'
 }
 
 export function labelOf<T extends { value: string; label: string }>(list: readonly T[], v: string | null | undefined): string {

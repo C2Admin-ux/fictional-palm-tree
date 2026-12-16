@@ -1,16 +1,17 @@
 'use client'
 
 // Deal page — a small portal for one deal, like the property page:
-// facts edited in place, stage, next step, buy-box result, broker
-// activity, bid log and stage history all here. Changing units, price
-// or location re-runs the buy-box screen.
+// facts edited in place, stage, next step, buy-box result, the people
+// on the deal (brokers, equity partners, lenders), activity, bid log
+// and stage history all here. Changing units, price or location
+// re-runs the buy-box screen.
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
 import { format, parseISO } from 'date-fns'
 import { createClient } from '@/lib/supabase/client'
-import type { Broker, Deal, DealOffer, DealStageHistory, UserProfile } from '@/lib/supabase/types'
+import type { CrmContact, Deal, DealContact, DealOffer, DealStageHistory, UserProfile } from '@/lib/supabase/types'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { InlineDate, InlineSelect, InlineText } from '@/components/ui/inline-edit'
 import { Modal } from '@/components/ui/modal'
@@ -20,15 +21,25 @@ import { toast } from '@/components/ui/toast'
 import { FitBadge, StageBadge } from '@/components/acquisitions/badges'
 import { ActivityTimeline, ACTIVITY_SELECT, type ActivityRow } from '@/components/acquisitions/activity-timeline'
 import { LogActivityModal } from '@/components/acquisitions/log-activity-modal'
+import { DealContactModal } from '@/components/acquisitions/deal-contact-modal'
+import { CONTACT_LITE_SELECT, contactLabel, type ContactLite } from '@/lib/acquisitions/contacts'
 import {
-  DEAL_EXITS, DEAL_SOURCES, DEAL_STAGES, LIVE_STAGES, OFFER_STATUSES, PASS_REASONS, STAGE_LABEL, labelOf,
+  COMMITMENT_STATUSES, DEAL_CONTACT_ROLES, DEAL_EXITS, DEAL_SOURCES, DEAL_STAGES, LIVE_STAGES, OFFER_STATUSES, PASS_REASONS, STAGE_LABEL, labelOf,
   type DealStage, type PassReason,
 } from '@/lib/acquisitions/vocab'
 import { SCREEN_INPUTS, loadBuyBoxes, parseIntOrNull, parseMoney, screenFields } from '@/lib/acquisitions/data'
 import type { ScreenResult } from '@/lib/acquisitions/screen'
 import { ArrowLeft, ExternalLink, MessageSquarePlus, Plus, Trash2, XCircle, RotateCcw, Check, X, CircleHelp } from 'lucide-react'
 
-type DealWithBroker = Deal & { brokers: Pick<Broker, 'id' | 'full_name' | 'firm' | 'email' | 'phone'> | null }
+type DealWithBroker = Deal & {
+  broker: (Pick<CrmContact, 'id' | 'full_name' | 'email' | 'phone'> & { crm_organizations: { name: string } | null }) | null
+}
+type PersonOnDeal = DealContact & {
+  crm_contacts: (Pick<CrmContact, 'id' | 'full_name' | 'types'> & { crm_organizations: { name: string } | null }) | null
+}
+
+// deals and crm_contacts are linked more than one way, so name the FK.
+const DEAL_SELECT = '*, broker:crm_contacts!deals_broker_id_fkey(id, full_name, email, phone, crm_organizations(name))'
 
 const STAGE_OPTIONS = [...DEAL_STAGES, ...DEAL_EXITS].map(s => ({ value: s.key, label: s.label }))
 
@@ -40,7 +51,9 @@ export default function DealPage() {
   const [activity, setActivity] = useState<ActivityRow[]>([])
   const [offers, setOffers] = useState<DealOffer[]>([])
   const [history, setHistory] = useState<DealStageHistory[]>([])
-  const [brokers, setBrokers] = useState<Pick<Broker, 'id' | 'full_name' | 'firm'>[]>([])
+  const [contacts, setContacts] = useState<ContactLite[]>([])
+  const [onDeal, setOnDeal] = useState<PersonOnDeal[]>([])
+  const [showAddPerson, setShowAddPerson] = useState(false)
   const [people, setPeople] = useState<Pick<UserProfile, 'id' | 'full_name'>[]>([])
   const [userId, setUserId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -49,13 +62,14 @@ export default function DealPage() {
   const [showPass, setShowPass] = useState<'passed' | 'lost' | null>(null)
 
   const fetchAll = useCallback(async () => {
-    const [dRes, aRes, oRes, hRes, bRes, pRes, auth] = await Promise.all([
-      supabase.from('deals').select('*, brokers(id, full_name, firm, email, phone)').eq('id', id).maybeSingle(),
-      supabase.from('acq_activities').select(ACTIVITY_SELECT).eq('deal_id', id).order('occurred_at', { ascending: false }),
+    const [dRes, aRes, oRes, hRes, bRes, pRes, dcRes, auth] = await Promise.all([
+      supabase.from('deals').select(DEAL_SELECT).eq('id', id).maybeSingle(),
+      supabase.from('crm_activities').select(ACTIVITY_SELECT).eq('deal_id', id).order('occurred_at', { ascending: false }),
       supabase.from('deal_offers').select('*').eq('deal_id', id).order('offer_date', { ascending: false }),
       supabase.from('deal_stage_history').select('*').eq('deal_id', id).order('changed_at', { ascending: false }),
-      supabase.from('brokers').select('id, full_name, firm').order('full_name'),
+      supabase.from('crm_contacts').select(CONTACT_LITE_SELECT).order('full_name'),
       supabase.from('user_profiles').select('id, full_name').order('full_name'),
+      supabase.from('deal_contacts').select('*, crm_contacts(id, full_name, types, crm_organizations(name))').eq('deal_id', id).order('created_at'),
       supabase.auth.getUser(),
     ])
     if (dRes.error) {
@@ -68,7 +82,8 @@ export default function DealPage() {
     setActivity((aRes.data ?? []) as unknown as ActivityRow[])
     setOffers((oRes.data ?? []) as DealOffer[])
     setHistory((hRes.data ?? []) as DealStageHistory[])
-    setBrokers((bRes.data ?? []) as Pick<Broker, 'id' | 'full_name' | 'firm'>[])
+    setContacts((bRes.data ?? []) as unknown as ContactLite[])
+    setOnDeal((dcRes.data ?? []) as unknown as PersonOnDeal[])
     setPeople((pRes.data ?? []) as Pick<UserProfile, 'id' | 'full_name'>[])
     setUserId(auth.data.user?.id ?? null)
     setLoading(false)
@@ -88,7 +103,7 @@ export default function DealPage() {
     const { price_per_unit: _ppu, ...writable } = update
     void _ppu
     const { data, error } = await supabase.from('deals').update(writable).eq('id', deal.id)
-      .select('*, brokers(id, full_name, firm, email, phone)').single()
+      .select(DEAL_SELECT).single()
     if (error || !data) {
       toast('Could not save', { tone: 'error' })
       return
@@ -228,13 +243,13 @@ export default function DealPage() {
           <section className="card p-4 space-y-2">
             <h2 className="text-sm font-semibold text-slate-900">Listing broker</h2>
             <InlineSelect value={deal.broker_id ?? ''}
-              options={[{ value: '', label: 'None' }, ...brokers.map(b => ({ value: b.id, label: b.firm ? `${b.full_name} (${b.firm})` : b.full_name }))]}
+              options={[{ value: '', label: 'None' }, ...contacts.filter(c => c.types.includes('broker') || c.id === deal.broker_id).map(b => ({ value: b.id, label: contactLabel(b) }))]}
               onSave={v => void patch({ broker_id: v || null })} />
-            {deal.brokers && (
+            {deal.broker && (
               <div className="text-xs text-slate-500 space-y-0.5">
-                <Link href={`/acquisitions/brokers/${deal.brokers.id}`} className="text-blue-600 hover:underline">Open broker</Link>
-                {deal.brokers.email && <div>{deal.brokers.email}</div>}
-                {deal.brokers.phone && <div>{deal.brokers.phone}</div>}
+                <Link href={`/acquisitions/contacts/${deal.broker.id}`} className="text-blue-600 hover:underline">Open contact</Link>
+                {deal.broker.email && <div>{deal.broker.email}</div>}
+                {deal.broker.phone && <div>{deal.broker.phone}</div>}
               </div>
             )}
           </section>
@@ -272,6 +287,12 @@ export default function DealPage() {
             <ActivityTimeline rows={activity} hideDeal empty="No emails, calls or notes logged on this deal yet." />
           </section>
 
+          <PeopleSection people={onDeal} onAdd={() => setShowAddPerson(true)}
+            onChange={async () => {
+              const { data } = await supabase.from('deal_contacts').select('*, crm_contacts(id, full_name, types, crm_organizations(name))').eq('deal_id', deal.id).order('created_at')
+              setOnDeal((data ?? []) as unknown as PersonOnDeal[])
+            }} />
+
           <OffersSection dealId={deal.id} offers={offers} userId={userId}
             onChange={async () => {
               const { data } = await supabase.from('deal_offers').select('*').eq('deal_id', deal.id).order('offer_date', { ascending: false })
@@ -304,10 +325,15 @@ export default function DealPage() {
       </div>
 
       {showLog && (
-        <LogActivityModal deals={[{ id: deal.id, name: deal.name }]} brokers={brokers} userId={userId}
-          defaultDealId={deal.id} defaultBrokerId={deal.broker_id}
+        <LogActivityModal deals={[{ id: deal.id, name: deal.name }]} contacts={contacts} userId={userId}
+          defaultDealId={deal.id} defaultContactId={deal.broker_id}
           onClose={() => setShowLog(false)}
           onSaved={() => { setShowLog(false); void fetchAll() }} />
+      )}
+      {showAddPerson && (
+        <DealContactModal dealId={deal.id} contacts={contacts} userId={userId}
+          onClose={() => setShowAddPerson(false)}
+          onSaved={() => { setShowAddPerson(false); void fetchAll() }} />
       )}
       {showPass && (
         <PassModal kind={showPass} dealName={deal.name}
@@ -318,6 +344,83 @@ export default function DealPage() {
           }} />
       )}
     </div>
+  )
+}
+
+// Everyone on the deal besides the listing broker: equity partners and
+// investors with what they've put up, lenders, the seller, attorneys.
+function PeopleSection({ people, onAdd, onChange }: {
+  people: PersonOnDeal[]
+  onAdd: () => void
+  onChange: () => Promise<void>
+}) {
+  const supabase = useMemo(() => createClient(), [])
+  const capital = people.filter(p => p.role === 'equity_partner' || p.role === 'investor')
+  const committed = capital.filter(p => p.commitment_status === 'committed' || p.commitment_status === 'funded')
+    .reduce((sum, p) => sum + (p.commitment ?? 0), 0)
+  const softCircled = capital.filter(p => p.commitment_status === 'soft_circled')
+    .reduce((sum, p) => sum + (p.commitment ?? 0), 0)
+
+  async function update(p: PersonOnDeal, fields: Partial<DealContact>) {
+    const { error } = await supabase.from('deal_contacts').update(fields).eq('id', p.id)
+    if (error) { toast('Could not save', { tone: 'error' }); return }
+    await onChange()
+  }
+  async function remove(p: PersonOnDeal) {
+    const { error } = await supabase.from('deal_contacts').delete().eq('id', p.id)
+    if (error) { toast('Could not remove', { tone: 'error' }); return }
+    await onChange()
+  }
+
+  return (
+    <section className="card p-4">
+      <div className="flex items-center justify-between mb-2">
+        <h2 className="text-sm font-semibold text-slate-900">People on this deal</h2>
+        <button onClick={onAdd} className="text-xs text-blue-600 hover:underline flex items-center gap-1"><Plus size={12} />Add</button>
+      </div>
+      {(committed > 0 || softCircled > 0) && (
+        <p className="text-xs text-slate-500 mb-2">
+          Equity committed or funded: <span className="font-medium text-slate-800">{formatCurrency(committed)}</span>
+          {softCircled > 0 && <> · soft-circled: <span className="font-medium text-slate-800">{formatCurrency(softCircled)}</span></>}
+        </p>
+      )}
+      {people.length === 0 ? (
+        <p className="text-sm text-slate-400">No equity partners, investors, lenders or other contacts added yet.</p>
+      ) : (
+        <ul className="divide-y divide-slate-50">
+          {people.map(p => {
+            const capitalRole = p.role === 'equity_partner' || p.role === 'investor' || p.role === 'lender'
+            return (
+              <li key={p.id} className="py-2 flex items-center gap-3 flex-wrap">
+                <div className="flex-1 min-w-[10rem]">
+                  {p.crm_contacts ? (
+                    <Link href={`/acquisitions/contacts/${p.crm_contacts.id}`} className="font-medium text-sm text-slate-900 hover:text-blue-600">
+                      {contactLabel(p.crm_contacts)}
+                    </Link>
+                  ) : <span className="text-sm text-slate-400">Hidden contact</span>}
+                  <div className="text-xs text-slate-500">{labelOf(DEAL_CONTACT_ROLES, p.role)}{p.notes ? ` · ${p.notes}` : ''}</div>
+                </div>
+                {capitalRole && (
+                  <>
+                    <InlineText value={p.commitment != null ? formatCurrency(p.commitment) : ''} placeholder="Amount"
+                      onSave={v => {
+                        const n = parseMoney(v)
+                        if (v.trim() && n == null) { toast('Use a number, like 500k or 500,000', { tone: 'error' }); return }
+                        void update(p, { commitment: n })
+                      }} displayClassName="text-xs tabular-nums" />
+                    <InlineSelect value={p.commitment_status ?? ''}
+                      options={[{ value: '', label: 'No status' }, ...COMMITMENT_STATUSES.map(c => ({ value: c.value, label: c.label }))]}
+                      onSave={v => void update(p, { commitment_status: (v || null) as DealContact['commitment_status'] })} />
+                  </>
+                )}
+                <button onClick={() => { if (window.confirm(`Take ${p.crm_contacts?.full_name ?? 'this contact'} off this deal?`)) void remove(p) }}
+                  className="text-slate-300 hover:text-red-600" aria-label="Remove from deal"><Trash2 size={12} /></button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
   )
 }
 

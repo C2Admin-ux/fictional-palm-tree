@@ -1,31 +1,31 @@
 'use client'
 
-// Newest-first list of acquisitions activity (broker emails, calls,
-// tours, notes). Shows the deal and/or broker on each row unless the
-// page is already about that deal or broker.
+// Newest-first list of CRM activity (emails, calls, meetings, tours,
+// notes). Shows the deal and/or contact on each row unless the page is
+// already about that deal or contact.
 
 import Link from 'next/link'
 import { format, parseISO } from 'date-fns'
-import type { AcqActivity } from '@/lib/supabase/types'
+import type { CrmActivity } from '@/lib/supabase/types'
 import { ACTIVITY_KINDS, labelOf } from '@/lib/acquisitions/vocab'
 import { Mail, Phone, Users, MapPin, MessageSquare, StickyNote, FileText, Send, ArrowDownLeft, ArrowUpRight } from 'lucide-react'
 
-export type ActivityRow = AcqActivity & {
+export type ActivityRow = CrmActivity & {
   deals?: { id: string; name: string } | null
-  brokers?: { id: string; full_name: string; firm: string | null } | null
+  crm_contacts?: { id: string; full_name: string; crm_organizations: { name: string } | null } | null
 }
 
-export const ACTIVITY_SELECT = '*, deals(id, name), brokers(id, full_name, firm)'
+export const ACTIVITY_SELECT = '*, deals(id, name), crm_contacts(id, full_name, crm_organizations(name))'
 
-const ICON: Record<AcqActivity['kind'], typeof Mail> = {
+const ICON: Record<CrmActivity['kind'], typeof Mail> = {
   email: Mail, call: Phone, meeting: Users, tour: MapPin, text: MessageSquare,
   note: StickyNote, om_received: FileText, loi_sent: Send,
 }
 
-export function ActivityTimeline({ rows, hideDeal = false, hideBroker = false, empty = 'Nothing logged yet' }: {
+export function ActivityTimeline({ rows, hideDeal = false, hideContact = false, empty = 'Nothing logged yet' }: {
   rows: ActivityRow[]
   hideDeal?: boolean
-  hideBroker?: boolean
+  hideContact?: boolean
   empty?: string
 }) {
   if (rows.length === 0) return <p className="text-sm text-slate-400 py-4">{empty}</p>
@@ -44,9 +44,9 @@ export function ActivityTimeline({ rows, hideDeal = false, hideBroker = false, e
                 {a.direction === 'in' && <span className="flex items-center gap-0.5"><ArrowDownLeft size={11} />from them</span>}
                 {a.direction === 'out' && <span className="flex items-center gap-0.5"><ArrowUpRight size={11} />from us</span>}
                 <span>{format(parseISO(a.occurred_at), 'MMM d, yyyy h:mm a')}</span>
-                {!hideBroker && a.brokers && (
-                  <Link href={`/acquisitions/brokers/${a.brokers.id}`} className="text-blue-600 hover:underline">
-                    {a.brokers.full_name}{a.brokers.firm ? `, ${a.brokers.firm}` : ''}
+                {!hideContact && a.crm_contacts && (
+                  <Link href={`/acquisitions/contacts/${a.crm_contacts.id}`} className="text-blue-600 hover:underline">
+                    {a.crm_contacts.full_name}{a.crm_contacts.crm_organizations ? `, ${a.crm_contacts.crm_organizations.name}` : ''}
                   </Link>
                 )}
                 {!hideDeal && a.deals && (

@@ -302,21 +302,49 @@ export type Database = {
         Insert: Partial<Omit<Database['public']['Tables']['deals']['Row'], 'price_per_unit'>> & { name: string }
         Update: Partial<Omit<Database['public']['Tables']['deals']['Row'], 'price_per_unit'>>
         Relationships: [
-          { foreignKeyName: 'deals_broker_id_fkey'; columns: ['broker_id']; isOneToOne: false; referencedRelation: 'brokers'; referencedColumns: ['id'] },
+          { foreignKeyName: 'deals_broker_id_fkey'; columns: ['broker_id']; isOneToOne: false; referencedRelation: 'crm_contacts'; referencedColumns: ['id'] },
           { foreignKeyName: 'deals_property_id_fkey'; columns: ['property_id']; isOneToOne: false; referencedRelation: 'properties'; referencedColumns: ['id'] },
         ]
       }
-      brokers: {
+      crm_organizations: {
         Row: {
-          id: string; full_name: string; firm: string | null; title: string | null
-          email: string | null; phone: string | null; markets: string[]
+          id: string; name: string
+          kind: 'brokerage' | 'investment_firm' | 'family_office' | 'institution' | 'lender' | 'law_firm' | 'property_manager' | 'other'
+          website: string | null; notes: string | null
+          created_by: string | null; created_at: string; updated_at: string
+        }
+        Insert: Partial<Database['public']['Tables']['crm_organizations']['Row']> & { name: string }
+        Update: Partial<Database['public']['Tables']['crm_organizations']['Row']>
+        Relationships: []
+      }
+      crm_contacts: {
+        Row: {
+          id: string; full_name: string; organization_id: string | null; title: string | null
+          email: string | null; phone: string | null
+          types: ('broker' | 'investor' | 'equity_partner' | 'lender' | 'seller' | 'attorney' | 'vendor' | 'other')[]
+          markets: string[]
           relationship: 'new' | 'warm' | 'active' | 'cold'; on_buyer_list: boolean
           notes: string | null; last_contact_at: string | null
           created_by: string | null; created_at: string; updated_at: string
         }
-        Insert: Partial<Database['public']['Tables']['brokers']['Row']> & { full_name: string }
-        Update: Partial<Database['public']['Tables']['brokers']['Row']>
-        Relationships: []
+        Insert: Partial<Database['public']['Tables']['crm_contacts']['Row']> & { full_name: string }
+        Update: Partial<Database['public']['Tables']['crm_contacts']['Row']>
+        Relationships: [{ foreignKeyName: 'crm_contacts_organization_id_fkey'; columns: ['organization_id']; isOneToOne: false; referencedRelation: 'crm_organizations'; referencedColumns: ['id'] }]
+      }
+      deal_contacts: {
+        Row: {
+          id: string; deal_id: string; contact_id: string
+          role: 'listing_broker' | 'buyer_broker' | 'seller' | 'equity_partner' | 'investor' | 'lender' | 'attorney' | 'other'
+          commitment: number | null
+          commitment_status: 'interested' | 'soft_circled' | 'committed' | 'funded' | 'declined' | null
+          notes: string | null; created_by: string | null; created_at: string; updated_at: string
+        }
+        Insert: Partial<Database['public']['Tables']['deal_contacts']['Row']> & { deal_id: string; contact_id: string }
+        Update: Partial<Database['public']['Tables']['deal_contacts']['Row']>
+        Relationships: [
+          { foreignKeyName: 'deal_contacts_deal_id_fkey'; columns: ['deal_id']; isOneToOne: false; referencedRelation: 'deals'; referencedColumns: ['id'] },
+          { foreignKeyName: 'deal_contacts_contact_id_fkey'; columns: ['contact_id']; isOneToOne: false; referencedRelation: 'crm_contacts'; referencedColumns: ['id'] },
+        ]
       }
       deal_stage_history: {
         Row: { id: string; deal_id: string; from_stage: string | null; to_stage: string; changed_by: string | null; changed_at: string }
@@ -324,20 +352,20 @@ export type Database = {
         Update: never
         Relationships: [{ foreignKeyName: 'deal_stage_history_deal_id_fkey'; columns: ['deal_id']; isOneToOne: false; referencedRelation: 'deals'; referencedColumns: ['id'] }]
       }
-      acq_activities: {
+      crm_activities: {
         Row: {
-          id: string; deal_id: string | null; broker_id: string | null
+          id: string; deal_id: string | null; contact_id: string | null
           kind: 'email' | 'call' | 'meeting' | 'tour' | 'text' | 'note' | 'om_received' | 'loi_sent'
           direction: 'in' | 'out' | null; occurred_at: string
           subject: string | null; body: string | null
           source: 'manual' | 'gmail' | 'calendar' | 'digest' | 'automation'
           external_id: string | null; created_by: string | null; created_at: string
         }
-        Insert: Partial<Database['public']['Tables']['acq_activities']['Row']>
-        Update: Partial<Database['public']['Tables']['acq_activities']['Row']>
+        Insert: Partial<Database['public']['Tables']['crm_activities']['Row']>
+        Update: Partial<Database['public']['Tables']['crm_activities']['Row']>
         Relationships: [
-          { foreignKeyName: 'acq_activities_deal_id_fkey'; columns: ['deal_id']; isOneToOne: false; referencedRelation: 'deals'; referencedColumns: ['id'] },
-          { foreignKeyName: 'acq_activities_broker_id_fkey'; columns: ['broker_id']; isOneToOne: false; referencedRelation: 'brokers'; referencedColumns: ['id'] },
+          { foreignKeyName: 'crm_activities_deal_id_fkey'; columns: ['deal_id']; isOneToOne: false; referencedRelation: 'deals'; referencedColumns: ['id'] },
+          { foreignKeyName: 'crm_activities_contact_id_fkey'; columns: ['contact_id']; isOneToOne: false; referencedRelation: 'crm_contacts'; referencedColumns: ['id'] },
         ]
       }
       deal_offers: {
@@ -363,7 +391,7 @@ export type Database = {
       }
       acq_events: {
         Row: {
-          id: number; event_type: string; deal_id: string | null; broker_id: string | null
+          id: number; event_type: string; deal_id: string | null; contact_id: string | null
           payload: Json; actor_id: string | null; created_at: string
           processed_at: string | null; processed_by: string | null
         }
@@ -421,9 +449,11 @@ export type CallAgenda = Database['public']['Tables']['call_agendas']['Row']
 export type AlertSetting = Database['public']['Tables']['alert_settings']['Row']
 export type SiteVisitNote = Database['public']['Tables']['site_visit_notes']['Row']
 export type Deal = Database['public']['Tables']['deals']['Row']
-export type Broker = Database['public']['Tables']['brokers']['Row']
+export type CrmOrganization = Database['public']['Tables']['crm_organizations']['Row']
+export type CrmContact = Database['public']['Tables']['crm_contacts']['Row']
+export type DealContact = Database['public']['Tables']['deal_contacts']['Row']
 export type DealStageHistory = Database['public']['Tables']['deal_stage_history']['Row']
-export type AcqActivity = Database['public']['Tables']['acq_activities']['Row']
+export type AcqActivity = Database['public']['Tables']['crm_activities']['Row']
 export type DealOffer = Database['public']['Tables']['deal_offers']['Row']
 export type AcqBuyBox = Database['public']['Tables']['acq_buy_boxes']['Row']
 export type AcqEvent = Database['public']['Tables']['acq_events']['Row']

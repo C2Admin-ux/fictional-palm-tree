@@ -1,11 +1,12 @@
 'use client'
 
-// Activity: every email, call, tour and note across deals and brokers,
-// newest first. The running record of broker communication.
+// Activity: every email, call, tour and note across deals and contacts
+// (brokers, investors, equity partners, lenders), newest first.
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
-import type { Broker, Deal } from '@/lib/supabase/types'
+import type { Deal } from '@/lib/supabase/types'
+import { CONTACT_LITE_SELECT, type ContactLite } from '@/lib/acquisitions/contacts'
 import { FilterSelect } from '@/components/ui/select'
 import { SchemaGapNotice } from '@/components/ui/schema-gap-notice'
 import { isSchemaGapError } from '@/lib/supabase/schema-errors'
@@ -20,7 +21,7 @@ export default function ActivityPage() {
   const supabase = useMemo(() => createClient(), [])
   const [rows, setRows] = useState<ActivityRow[]>([])
   const [deals, setDeals] = useState<Pick<Deal, 'id' | 'name'>[]>([])
-  const [brokers, setBrokers] = useState<Pick<Broker, 'id' | 'full_name' | 'firm'>[]>([])
+  const [contacts, setContacts] = useState<ContactLite[]>([])
   const [userId, setUserId] = useState<string | null>(null)
   const [kind, setKind] = useState('all')
   const [source, setSource] = useState('all')
@@ -31,13 +32,13 @@ export default function ActivityPage() {
   const [showLog, setShowLog] = useState(false)
 
   const fetchAll = useCallback(async () => {
-    let query = supabase.from('acq_activities').select(ACTIVITY_SELECT).order('occurred_at', { ascending: false }).limit(limit + 1)
+    let query = supabase.from('crm_activities').select(ACTIVITY_SELECT).order('occurred_at', { ascending: false }).limit(limit + 1)
     if (kind !== 'all') query = query.eq('kind', kind as ActivityRow['kind'])
     if (source !== 'all') query = query.eq('source', source as ActivityRow['source'])
     const [aRes, dRes, bRes, auth] = await Promise.all([
       query,
       supabase.from('deals').select('id, name').order('name'),
-      supabase.from('brokers').select('id, full_name, firm').order('full_name'),
+      supabase.from('crm_contacts').select(CONTACT_LITE_SELECT).order('full_name'),
       supabase.auth.getUser(),
     ])
     if (aRes.error) {
@@ -49,7 +50,7 @@ export default function ActivityPage() {
     setHasMore(list.length > limit)
     setRows(list.slice(0, limit))
     setDeals((dRes.data ?? []) as Pick<Deal, 'id' | 'name'>[])
-    setBrokers((bRes.data ?? []) as Pick<Broker, 'id' | 'full_name' | 'firm'>[])
+    setContacts((bRes.data ?? []) as unknown as ContactLite[])
     setUserId(auth.data.user?.id ?? null)
     setLoading(false)
   }, [supabase, kind, source, limit])
@@ -80,14 +81,14 @@ export default function ActivityPage() {
       </div>
       <section className="card p-4">
         {loading ? <div className="text-sm text-slate-400">Loading…</div> : (
-          <ActivityTimeline rows={rows} empty="Nothing logged yet. Log a broker call or email, or connect email intake." />
+          <ActivityTimeline rows={rows} empty="Nothing logged yet. Log a call or email, or connect email intake." />
         )}
         {hasMore && (
           <button onClick={() => setLimit(l => l + PAGE)} className="btn-ghost text-xs mt-2">Show more</button>
         )}
       </section>
       {showLog && (
-        <LogActivityModal deals={deals} brokers={brokers} userId={userId}
+        <LogActivityModal deals={deals} contacts={contacts} userId={userId}
           onClose={() => setShowLog(false)} onSaved={() => { setShowLog(false); void fetchAll() }} />
       )}
     </div>

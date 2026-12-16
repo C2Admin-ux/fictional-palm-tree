@@ -6,14 +6,16 @@
 
 import { useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
-import type { Broker, Deal, UserProfile } from '@/lib/supabase/types'
+import type { Deal, UserProfile } from '@/lib/supabase/types'
+import { contactLabel, type ContactLite } from '@/lib/acquisitions/contacts'
 import { Modal } from '@/components/ui/modal'
 import { toast } from '@/components/ui/toast'
 import { DEAL_SOURCES, DEAL_STAGES, type DealSource, type DealStage } from '@/lib/acquisitions/vocab'
 import { loadBuyBoxes, parseIntOrNull, parseMoney, screenFields } from '@/lib/acquisitions/data'
 
 export function DealFormModal({ brokers, people, userId, markets, defaultStage = 'new', defaultBrokerId, onClose, onSaved }: {
-  brokers: Pick<Broker, 'id' | 'full_name' | 'firm'>[]
+  /** Contacts offered as the listing broker. */
+  brokers: ContactLite[]
   people: Pick<UserProfile, 'id' | 'full_name'>[]
   userId: string | null
   markets: string[]
@@ -126,7 +128,7 @@ export function DealFormModal({ brokers, people, userId, markets, defaultStage =
             <label className="label">Listing broker</label>
             <select value={form.broker_id} onChange={set('broker_id')} className="input">
               <option value="">None</option>
-              {brokers.map(b => <option key={b.id} value={b.id}>{b.full_name}{b.firm ? ` (${b.firm})` : ''}</option>)}
+              {brokers.map(b => <option key={b.id} value={b.id}>{contactLabel(b)}</option>)}
             </select>
           </div>
           <div>

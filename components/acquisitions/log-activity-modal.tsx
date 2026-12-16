@@ -1,12 +1,14 @@
 'use client'
 
-// Log a broker email, call, tour, note… against a deal and/or a broker.
-// The database trigger updates the broker's last contact and the deal's
-// last activity, and writes an activity.logged event for automations.
+// Log an email, call, meeting, tour or note against a deal and/or a
+// contact (broker, investor, lender…). The database trigger updates the
+// contact's last contact and the deal's last activity, and writes an
+// activity.logged event for automations.
 
 import { useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
-import type { AcqActivity, Broker, Deal } from '@/lib/supabase/types'
+import type { CrmActivity, Deal } from '@/lib/supabase/types'
+import { contactLabel, type ContactLite } from '@/lib/acquisitions/contacts'
 import { Modal } from '@/components/ui/modal'
 import { toast } from '@/components/ui/toast'
 import { ACTIVITY_KINDS, type ActivityKind } from '@/lib/acquisitions/vocab'
@@ -17,14 +19,14 @@ function nowLocalInput(): string {
   return d.toISOString().slice(0, 16)
 }
 
-export function LogActivityModal({ deals, brokers, defaultDealId, defaultBrokerId, userId, onClose, onSaved }: {
+export function LogActivityModal({ deals, contacts, defaultDealId, defaultContactId, userId, onClose, onSaved }: {
   deals: Pick<Deal, 'id' | 'name'>[]
-  brokers: Pick<Broker, 'id' | 'full_name' | 'firm'>[]
+  contacts: ContactLite[]
   defaultDealId?: string | null
-  defaultBrokerId?: string | null
+  defaultContactId?: string | null
   userId: string | null
   onClose: () => void
-  onSaved: (activity: AcqActivity) => void
+  onSaved: (activity: CrmActivity) => void
 }) {
   const supabase = createClient()
   const [saving, setSaving] = useState(false)
@@ -33,7 +35,7 @@ export function LogActivityModal({ deals, brokers, defaultDealId, defaultBrokerI
     direction: 'out' as '' | 'in' | 'out',
     occurred_at: nowLocalInput(),
     deal_id: defaultDealId ?? '',
-    broker_id: defaultBrokerId ?? '',
+    contact_id: defaultContactId ?? '',
     subject: '',
     body: '',
   })
@@ -42,17 +44,17 @@ export function LogActivityModal({ deals, brokers, defaultDealId, defaultBrokerI
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
-    if (!form.deal_id && !form.broker_id) {
-      toast('Pick a deal or a broker', { tone: 'error' })
+    if (!form.deal_id && !form.contact_id) {
+      toast('Pick a deal or a contact', { tone: 'error' })
       return
     }
     setSaving(true)
-    const res = await supabase.from('acq_activities').insert({
+    const res = await supabase.from('crm_activities').insert({
       kind: form.kind,
       direction: form.kind === 'note' ? null : (form.direction || null),
       occurred_at: new Date(form.occurred_at).toISOString(),
       deal_id: form.deal_id || null,
-      broker_id: form.broker_id || null,
+      contact_id: form.contact_id || null,
       subject: form.subject.trim() || null,
       body: form.body.trim() || null,
       source: 'manual',
@@ -63,7 +65,7 @@ export function LogActivityModal({ deals, brokers, defaultDealId, defaultBrokerI
       toast('Could not log activity', { tone: 'error' })
       return
     }
-    onSaved(res.data as AcqActivity)
+    onSaved(res.data as CrmActivity)
   }
 
   return (
@@ -96,10 +98,10 @@ export function LogActivityModal({ deals, brokers, defaultDealId, defaultBrokerI
             </select>
           </div>
           <div className="col-span-3 sm:col-span-2">
-            <label className="label">Broker</label>
-            <select value={form.broker_id} onChange={set('broker_id')} className="input">
-              <option value="">No broker</option>
-              {brokers.map(b => <option key={b.id} value={b.id}>{b.full_name}{b.firm ? ` (${b.firm})` : ''}</option>)}
+            <label className="label">Contact</label>
+            <select value={form.contact_id} onChange={set('contact_id')} className="input">
+              <option value="">No contact</option>
+              {contacts.map(c => <option key={c.id} value={c.id}>{contactLabel(c)}</option>)}
             </select>
           </div>
         </div>
